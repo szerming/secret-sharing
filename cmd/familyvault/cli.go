@@ -20,9 +20,15 @@ const (
 
 	advisoryLine = "Advisory: consider rotating after recovery; rotation does not revoke old artifacts; if the secret may be compromised, create a new vault with a new secret."
 
-	newPassphrasePrompt     = "New passphrase for member %d: "
-	confirmPassphrasePrompt = "Confirm passphrase for member %d: "
-	unlockPassphrasePrompt  = "Passphrase for member %d (attempt %d of 3): "
+	newPassphrasePrompt      = "New passphrase for member %d: "
+	confirmPassphrasePrompt  = "Confirm passphrase for member %d: "
+	unlockPassphrasePrompt   = "Passphrase for member %d (attempt %d of 3): "
+	selfTestPassphrasePrompt = "Passphrase for member %d: "
+
+	rotateReminderLine = "Rotation reminder: use fresh passphrases for all three member roles; do not reuse old passphrases."
+	rotateSuccessFmt   = "Rotated vault generation %d: wrote 3 member artifacts; old artifacts were not modified.\n"
+	selfTestFailLine   = "selftest: one or more pairs failed; check member passphrases and artifact integrity, then rerun selftest."
+	selfTestPassLine   = "selftest: all 3 pairs passed."
 
 	genericAuthText = "unable to decrypt: wrong passphrase or damaged artifact"
 )
@@ -44,9 +50,9 @@ func run(args []string, stdin *os.File, stdout, stderr io.Writer, stdoutIsTTY bo
 	case "unlock":
 		return runUnlock(args[1:], stdout, stderr, stdoutIsTTY, openTTY)
 	case "rotate":
-		return runRotate(args[1:], stdout, stderr)
+		return runRotate(args[1:], stdout, stderr, openTTY)
 	case "selftest":
-		return runSelfTest(args[1:], stdout, stderr)
+		return runSelfTest(args[1:], stdout, stderr, openTTY)
 	case "version":
 		if len(args) != 1 {
 			return usageError(stderr, "usage: familyvault version")
@@ -327,10 +333,65 @@ func runCreate(args []string, stdin *os.File, stdout, stderr io.Writer, openTTY 
 	return 0
 }
 
-// promptNewPassphrases prompts for and confirms three new passphrases on the
+// promptNewPassphraseFor prompts for and confirms one new passphrase on the
 // controlling terminal. Confirmation compares NFC-normalized bytes
-// byte-for-byte with vault.NormalizePassphrase; all temporary buffers are
-// cleared. Returned raw slices are fresh allocations owned by the caller.
+// byte-for-byte with vault.NormalizePassphrase, and the creation/rotation
+// policy (minimum code points etc.) is checked before returning so the
+// operator aborts before entering further passphrases. All temporary buffers
+// are cleared. The returned raw slice is a fresh allocation owned by the
+// caller (or transferred to core through askNew).
+func promptNewPassphraseFor(tty termui.Prompter, member int) ([]byte, error) {
+	raw, err := tty.Prompt(fmt.Sprintf(newPassphrasePrompt, member))
+	if err != nil {
+		if raw != nil {
+			clearSlice(raw)
+		}
+		return nil, err
+	}
+	conf, err := tty.Prompt(fmt.Sprintf(confirmPassphrasePrompt, member))
+	if err != nil {
+		clearSlice(raw)
+		if conf != nil {
+			clearSlice(conf)
+		}
+		return nil, err
+	}
+
+	normRaw, err := vault.NormalizePassphrase(raw, false)
+	if err != nil {
+		clearSlice(raw)
+		clearSlice(conf)
+		return nil, fmt.Errorf("member %d: %w", member, err)
+	}
+	normConf, err := vault.NormalizePassphrase(conf, false)
+	clearSlice(conf)
+	if err != nil {
+		clearSlice(normRaw)
+		clearSlice(raw)
+		return nil, fmt.Errorf("member %d confirmation: %w", member, err)
+	}
+	same := len(normRaw) == len(normConf) && subtle.ConstantTimeCompare(normRaw, normConf) == 1
+	clearSlice(normRaw)
+	clearSlice(normConf)
+	if !same {
+		clearSlice(raw)
+		return nil, fmt.Errorf("passphrase confirmation does not match for member %d", member)
+	}
+
+	// Enforce the create/rotate policy (minimum code points etc.) now so the
+	// operator aborts before entering further passphrases.
+	normNew, err := vault.NormalizePassphrase(raw, true)
+	if err != nil {
+		clearSlice(raw)
+		return nil, fmt.Errorf("member %d: %w", member, err)
+	}
+	clearSlice(normNew)
+	return raw, nil
+}
+
+// promptNewPassphrases prompts for and confirms three new passphrases on the
+// controlling terminal. Returned raw slices are fresh allocations owned by the
+// caller.
 func promptNewPassphrases(tty termui.Prompter) (out [3][]byte, retErr error) {
 	defer func() {
 		if retErr != nil {
@@ -341,52 +402,10 @@ func promptNewPassphrases(tty termui.Prompter) (out [3][]byte, retErr error) {
 		}
 	}()
 	for i := 0; i < 3; i++ {
-		member := i + 1
-		raw, err := tty.Prompt(fmt.Sprintf(newPassphrasePrompt, member))
+		raw, err := promptNewPassphraseFor(tty, i+1)
 		if err != nil {
-			if raw != nil {
-				clearSlice(raw)
-			}
 			return out, err
 		}
-		conf, err := tty.Prompt(fmt.Sprintf(confirmPassphrasePrompt, member))
-		if err != nil {
-			clearSlice(raw)
-			if conf != nil {
-				clearSlice(conf)
-			}
-			return out, err
-		}
-
-		normRaw, err := vault.NormalizePassphrase(raw, false)
-		if err != nil {
-			clearSlice(raw)
-			clearSlice(conf)
-			return out, fmt.Errorf("member %d: %w", member, err)
-		}
-		normConf, err := vault.NormalizePassphrase(conf, false)
-		clearSlice(conf)
-		if err != nil {
-			clearSlice(normRaw)
-			clearSlice(raw)
-			return out, fmt.Errorf("member %d confirmation: %w", member, err)
-		}
-		same := len(normRaw) == len(normConf) && subtle.ConstantTimeCompare(normRaw, normConf) == 1
-		clearSlice(normRaw)
-		clearSlice(normConf)
-		if !same {
-			clearSlice(raw)
-			return out, fmt.Errorf("passphrase confirmation does not match for member %d", member)
-		}
-
-		// Enforce the create-time policy (minimum code points etc.) now so the
-		// operator aborts before entering further passphrases.
-		normNew, err := vault.NormalizePassphrase(raw, true)
-		if err != nil {
-			clearSlice(raw)
-			return out, fmt.Errorf("member %d: %w", member, err)
-		}
-		clearSlice(normNew)
 		out[i] = raw
 	}
 	return out, nil
@@ -476,34 +495,92 @@ func runUnlock(args []string, stdout, stderr io.Writer, stdoutIsTTY bool, openTT
 }
 
 func readAndValidatePair(paths [2]string) ([2][]byte, error) {
+	data, _, err := readAndValidatePairParsed(paths)
+	return data, err
+}
+
+func readAndValidatePairParsed(paths [2]string) ([2][]byte, [2]vault.Artifact, error) {
 	var data [2][]byte
+	var parsed [2]vault.Artifact
+	clearAll := func() {
+		clearSlice(data[0])
+		clearSlice(data[1])
+	}
 	for i := range paths {
 		b, err := storage.ReadArtifact(paths[i])
 		if err != nil {
-			clearSlice(data[0])
-			if i > 0 {
-				clearSlice(data[1])
-			}
-			return data, fmt.Errorf("artifact %d (%s): %w", i+1, paths[i], err)
+			clearAll()
+			return data, parsed, fmt.Errorf("artifact %d (%s): %w", i+1, paths[i], err)
 		}
 		data[i] = b
 	}
-	var parsed [2]vault.Artifact
 	for i := range data {
 		a, err := vault.ParseArtifact(data[i])
 		if err != nil {
-			clearSlice(data[0])
-			clearSlice(data[1])
-			return data, fmt.Errorf("artifact %d (%s): %w", i+1, paths[i], err)
+			clearAll()
+			return data, parsed, fmt.Errorf("artifact %d (%s): %w", i+1, paths[i], err)
 		}
 		parsed[i] = a
 	}
 	if err := vault.ValidatePair(parsed[0], parsed[1]); err != nil {
-		clearSlice(data[0])
-		clearSlice(data[1])
-		return data, err
+		clearAll()
+		return data, parsed, err
 	}
-	return data, nil
+	return data, parsed, nil
+}
+
+// readAndValidateTriple reads, strictly parses, and structurally validates
+// three selftest artifacts before any prompt. Indices must be exactly 1, 2, 3
+// (distinct) and vault ID, generation, payload nonce, and payload ciphertext
+// must match across all three. Returned data slices are caller-owned.
+func readAndValidateTriple(paths [3]string) ([3][]byte, [3]vault.Artifact, error) {
+	var data [3][]byte
+	var parsed [3]vault.Artifact
+	clearAll := func() {
+		for i := range data {
+			clearSlice(data[i])
+		}
+	}
+	for i := range paths {
+		b, err := storage.ReadArtifact(paths[i])
+		if err != nil {
+			clearAll()
+			return data, parsed, fmt.Errorf("artifact %d (%s): %w", i+1, paths[i], err)
+		}
+		data[i] = b
+	}
+	for i := range data {
+		a, err := vault.ParseArtifact(data[i])
+		if err != nil {
+			clearAll()
+			return data, parsed, fmt.Errorf("artifact %d (%s): %w", i+1, paths[i], err)
+		}
+		parsed[i] = a
+	}
+	var seen [4]bool
+	for i := range parsed {
+		idx := parsed[i].MemberIndex
+		if idx < 1 || idx > 3 {
+			clearAll()
+			return data, parsed, fmt.Errorf("artifact %d (%s): %w: member_index must be 1..3", i+1, paths[i], vault.ErrStructural)
+		}
+		if seen[idx] {
+			clearAll()
+			return data, parsed, fmt.Errorf("%w: duplicate member_index %d", vault.ErrStructural, idx)
+		}
+		seen[idx] = true
+	}
+	if !seen[1] || !seen[2] || !seen[3] {
+		clearAll()
+		return data, parsed, fmt.Errorf("%w: selftest requires member indices exactly 1, 2, and 3", vault.ErrStructural)
+	}
+	for i := 1; i < 3; i++ {
+		if err := vault.ValidatePair(parsed[0], parsed[i]); err != nil {
+			clearAll()
+			return data, parsed, err
+		}
+	}
+	return data, parsed, nil
 }
 
 func writeAll(w io.Writer, p []byte) error {
@@ -522,7 +599,7 @@ func writeAll(w io.Writer, p []byte) error {
 	return nil
 }
 
-func runRotate(args []string, stdout, stderr io.Writer) int {
+func runRotate(args []string, stdout, stderr io.Writer, openTTY ttyOpener) int {
 	fs := newFlagSet("rotate")
 	artifactFlag := &multiFlag{name: "artifact"}
 	outFlag := &multiFlag{name: "out"}
@@ -537,8 +614,13 @@ func runRotate(args []string, stdout, stderr io.Writer) int {
 	if len(artifactFlag.vals) != 2 || len(outFlag.vals) != 3 {
 		return usageError(stderr, "usage: familyvault rotate --artifact <path> --artifact <path> --out <path> --out <path> --out <path>")
 	}
+	var oldPaths [2]string
+	copy(oldPaths[:], artifactFlag.vals)
 	var outputs [3]string
 	copy(outputs[:], outFlag.vals)
+
+	// 1. Validate output preconditions and the old artifact pair structurally
+	// (including generation overflow) before any passphrase prompt.
 	if err := storage.CheckOutputPaths(outputs); err != nil {
 		if errors.Is(err, storage.ErrDuplicateOutput) {
 			return usageError(stderr, err.Error())
@@ -546,11 +628,76 @@ func runRotate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
-	fmt.Fprintln(stderr, "error: rotate is not yet implemented")
-	return 1
+	oldArtifacts, oldParsed, err := readAndValidatePairParsed(oldPaths)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	oldOwned := true
+	defer func() {
+		if oldOwned {
+			clearSlice(oldArtifacts[0])
+			clearSlice(oldArtifacts[1])
+		}
+	}()
+	if oldParsed[0].Generation == vault.MaxGeneration {
+		fmt.Fprintf(stderr, "error: %v: generation cannot be incremented beyond uint64 max\n", vault.ErrStructural)
+		return 1
+	}
+	oldGeneration := oldParsed[0].Generation
+
+	tty, err := openTTY()
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	defer tty.Close()
+
+	askOld := func(memberIndex, attempt int) ([]byte, error) {
+		return tty.Prompt(fmt.Sprintf(unlockPassphrasePrompt, memberIndex, attempt))
+	}
+	askNew := func(memberIndex int) ([]byte, error) {
+		if memberIndex == 1 {
+			fmt.Fprintln(stderr, rotateReminderLine)
+		}
+		return promptNewPassphraseFor(tty, memberIndex)
+	}
+	newArtifacts, err := vault.RotateWithPrompter(oldArtifacts, askOld, askNew)
+	clearSlice(oldArtifacts[0])
+	clearSlice(oldArtifacts[1])
+	oldOwned = false
+	newOwned := true
+	defer func() {
+		if newOwned {
+			for i := range newArtifacts {
+				clearSlice(newArtifacts[i])
+			}
+		}
+	}()
+	if err != nil {
+		if errors.Is(err, vault.ErrAuthentication) {
+			fmt.Fprintln(stderr, genericAuthText)
+		} else {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+		}
+		return 1
+	}
+
+	if err := storage.Publish(outputs, newArtifacts); err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	for i := range newArtifacts {
+		clearSlice(newArtifacts[i])
+	}
+	newOwned = false
+	// Stdout stays completely empty for rotate.
+	fmt.Fprintf(stderr, rotateSuccessFmt, oldGeneration+1)
+	fmt.Fprintln(stderr, advisoryLine)
+	return 0
 }
 
-func runSelfTest(args []string, stdout, stderr io.Writer) int {
+func runSelfTest(args []string, stdout, stderr io.Writer, openTTY ttyOpener) int {
 	fs := newFlagSet("selftest")
 	artifactFlag := &multiFlag{name: "artifact"}
 	fs.Var(artifactFlag, "artifact", "member artifact path (exactly three)")
@@ -563,6 +710,93 @@ func runSelfTest(args []string, stdout, stderr io.Writer) int {
 	if len(artifactFlag.vals) != 3 {
 		return usageError(stderr, "usage: familyvault selftest --artifact <path> --artifact <path> --artifact <path>")
 	}
-	fmt.Fprintln(stderr, "error: selftest is not yet implemented")
+	var paths [3]string
+	copy(paths[:], artifactFlag.vals)
+
+	// 1. Bounded read + strict parse + structural triple validation before any
+	// prompt. Specific errors are reported here.
+	artifacts, parsed, err := readAndValidateTriple(paths)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	artifactsOwned := true
+	defer func() {
+		if artifactsOwned {
+			for i := range artifacts {
+				clearSlice(artifacts[i])
+			}
+		}
+	}()
+
+	// 2. Prompt each member passphrase once in index order 1..3 regardless of
+	// flag order, and match each passphrase to its artifact by member index.
+	var byIndex [4][]byte
+	for i := range parsed {
+		byIndex[parsed[i].MemberIndex] = artifacts[i]
+	}
+	var sortedArtifacts [3][]byte
+	for i := 0; i < 3; i++ {
+		sortedArtifacts[i] = byIndex[i+1]
+	}
+
+	tty, err := openTTY()
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	defer tty.Close()
+
+	var passphrases [3][]byte
+	passOwned := true
+	defer func() {
+		if passOwned {
+			for i := range passphrases {
+				clearSlice(passphrases[i])
+			}
+		}
+	}()
+	for i := 0; i < 3; i++ {
+		raw, err := tty.Prompt(fmt.Sprintf(selfTestPassphrasePrompt, i+1))
+		if err != nil {
+			if raw != nil {
+				clearSlice(raw)
+			}
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		passphrases[i] = raw
+	}
+
+	result, err := vault.SelfTest(sortedArtifacts, passphrases)
+	for i := range passphrases {
+		clearSlice(passphrases[i])
+	}
+	passOwned = false
+	for i := range artifacts {
+		clearSlice(artifacts[i])
+	}
+	artifactsOwned = false
+	if err != nil {
+		if errors.Is(err, vault.ErrAuthentication) {
+			fmt.Fprintln(stderr, genericAuthText)
+		} else {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+		}
+		return 1
+	}
+
+	for _, pair := range result.Pairs {
+		status := "fail"
+		if pair.Pass {
+			status = "pass"
+		}
+		fmt.Fprintf(stderr, "pair %d-%d: %s\n", pair.A, pair.B, status)
+	}
+	if result.AllPass {
+		fmt.Fprintln(stderr, selfTestPassLine)
+		return 0
+	}
+	fmt.Fprintln(stderr, selfTestFailLine)
 	return 1
 }

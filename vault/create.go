@@ -69,7 +69,12 @@ func createWith(secret []byte, passphrases [3][]byte, rng io.Reader, derive kdfF
 // generation of three artifacts for an already normalized passphrase set.
 // Passphrase slices and secret are borrowed read-only; all buffers owned by
 // this function are zeroed on every return path.
-func buildArtifacts(secret []byte, norm [3][]byte, vaultID [VaultIDBytes]byte, generation uint64, rng io.Reader, derive kdfFunc) (out [3][]byte, retErr error) {
+func buildArtifacts(secret []byte, norm [3][]byte, vaultID [VaultIDBytes]byte, generation uint64, rng io.Reader, derive kdfFunc) ([3][]byte, error) {
+	return buildArtifactsWithHooks(secret, norm, vaultID, generation, rng, derive, nil)
+}
+
+func buildArtifactsWithHooks(secret []byte, norm [3][]byte, vaultID [VaultIDBytes]byte, generation uint64, rng io.Reader, derive kdfFunc, hooks *cryptoHooks) (out [3][]byte, retErr error) {
+	h := hooks.withDefaults()
 	var dek [ScryptKeyLen]byte
 	var payloadNonce [NonceBytes]byte
 	var payloadCT []byte
@@ -112,7 +117,7 @@ func buildArtifacts(secret []byte, norm [3][]byte, vaultID [VaultIDBytes]byte, g
 		return out, err
 	}
 	payloadAAD := aadPayload(vaultID, generation)
-	ct, err := sealAESGCM(dek[:], payloadNonce[:], secret, payloadAAD)
+	ct, err := h.seal(dek[:], payloadNonce[:], secret, payloadAAD)
 	zeroBytes(payloadAAD)
 	if err != nil {
 		return out, fmt.Errorf("%w: payload encryption failed: %w", ErrVerify, err)
@@ -131,7 +136,7 @@ func buildArtifacts(secret []byte, norm [3][]byte, vaultID [VaultIDBytes]byte, g
 			return out, err
 		}
 		shareAAD := aadShare(vaultID, generation, memberIndex)
-		err := wrapShare(shares[i][:], norm[i], salts[i][:], rng, shareAAD, &snonces[i], &wrapped[i], derive)
+		err := wrapShareWithSeal(shares[i][:], norm[i], salts[i][:], rng, shareAAD, &snonces[i], &wrapped[i], derive, h.seal)
 		zeroBytes(shareAAD)
 		if err != nil {
 			return out, err
@@ -171,7 +176,7 @@ func buildArtifacts(secret []byte, norm [3][]byte, vaultID [VaultIDBytes]byte, g
 
 	pairs := [3][2]int{{0, 1}, {0, 2}, {1, 2}}
 	for _, pair := range pairs {
-		pt, err := decryptPairNorm(parsed[pair[0]], parsed[pair[1]], norm[pair[0]], norm[pair[1]], derive)
+		pt, err := decryptPairNormWithOpen(parsed[pair[0]], parsed[pair[1]], norm[pair[0]], norm[pair[1]], derive, h.open)
 		if err != nil {
 			if errors.Is(err, ErrIO) {
 				return out, err
@@ -190,6 +195,10 @@ func buildArtifacts(secret []byte, norm [3][]byte, vaultID [VaultIDBytes]byte, g
 // wrapShare derives one wrapping key, reads a fresh share nonce, seals share,
 // and zeroes the derived key immediately after use.
 func wrapShare(share, passNorm, salt []byte, rng io.Reader, aad []byte, nonceOut *[NonceBytes]byte, wrappedOut *[WrappedShareBytes]byte, derive kdfFunc) error {
+	return wrapShareWithSeal(share, passNorm, salt, rng, aad, nonceOut, wrappedOut, derive, sealAESGCM)
+}
+
+func wrapShareWithSeal(share, passNorm, salt []byte, rng io.Reader, aad []byte, nonceOut *[NonceBytes]byte, wrappedOut *[WrappedShareBytes]byte, derive kdfFunc, seal func(key, nonce, plaintext, aad []byte) ([]byte, error)) error {
 	key, err := derive(passNorm, salt)
 	if err != nil {
 		if key != nil {
@@ -204,7 +213,7 @@ func wrapShare(share, passNorm, salt []byte, rng io.Reader, aad []byte, nonceOut
 	if err := readRandom(rng, nonceOut[:]); err != nil {
 		return err
 	}
-	sealed, err := sealAESGCM(key, nonceOut[:], share, aad)
+	sealed, err := seal(key, nonceOut[:], share, aad)
 	if err != nil {
 		return fmt.Errorf("%w: share wrap failed: %w", ErrVerify, err)
 	}
@@ -219,18 +228,22 @@ func wrapShare(share, passNorm, salt []byte, rng io.Reader, aad []byte, nonceOut
 // decryptPairNorm validates a pair structurally, unwraps both shares using
 // already normalized passphrases, combines them, and decrypts the payload.
 func decryptPairNorm(a1, a2 Artifact, pass1Norm, pass2Norm []byte, derive kdfFunc) ([]byte, error) {
+	return decryptPairNormWithOpen(a1, a2, pass1Norm, pass2Norm, derive, openAESGCM)
+}
+
+func decryptPairNormWithOpen(a1, a2 Artifact, pass1Norm, pass2Norm []byte, derive kdfFunc, open func(key, nonce, ciphertext, aad []byte) ([]byte, error)) ([]byte, error) {
 	if err := validatePair(a1, a2); err != nil {
 		return nil, err
 	}
-	share1, err := unwrapShareNorm(a1, pass1Norm, derive)
+	share1, err := unwrapShareNormWithOpen(a1, pass1Norm, derive, open)
 	if err != nil {
 		return nil, err
 	}
 	defer zeroBytes(share1)
-	share2, err := unwrapShareNorm(a2, pass2Norm, derive)
+	share2, err := unwrapShareNormWithOpen(a2, pass2Norm, derive, open)
 	if err != nil {
 		return nil, err
 	}
 	defer zeroBytes(share2)
-	return combineAndDecrypt(a1, share1, a2, share2)
+	return combineAndDecryptWithOpen(a1, share1, a2, share2, open)
 }

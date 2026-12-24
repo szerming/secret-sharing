@@ -18,6 +18,7 @@ import (
 	"time"
 	"unsafe"
 
+	"familyvault/internal/termui"
 	"familyvault/vault"
 )
 
@@ -859,6 +860,261 @@ func TestCLIBinaryVersionHelpUsageAndExistingOutput(t *testing.T) {
 			t.Fatalf("unexpected output %d", idx)
 		}
 	}
+}
+
+func TestCLIRotatePTYSuccessFreshGenerationAndOldStillUnlocks(t *testing.T) {
+	oldPaths := writeVecArtifacts(t)
+	var oldBytes [3][]byte
+	var oldInfos [3]os.FileInfo
+	var oldParsed [3]vault.Artifact
+	for i := range oldPaths {
+		b, err := os.ReadFile(oldPaths[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldBytes[i] = b
+		info, err := os.Stat(oldPaths[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldInfos[i] = info
+		a, err := vault.ParseArtifact(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldParsed[i] = a
+	}
+
+	dir := t.TempDir()
+	outputs := threePathsFor(dir)
+	// Supply the old pair out of index order to verify prompt sorting.
+	args := []string{
+		"rotate",
+		"--artifact", oldPaths[1],
+		"--artifact", oldPaths[0],
+		"--out", outputs[0], "--out", outputs[1], "--out", outputs[2],
+	}
+	newPasses := []string{
+		"fresh rotation alpha phrase one",
+		"fresh rotation bravo phrase two",
+		"fresh rotation charlie phrase three",
+	}
+	p := startCLI(t, args, procOpts{})
+	p.expectPrompt("Passphrase for member 1 (attempt 1 of 3): ")
+	p.sendLine(string(vecPass1))
+	p.expectPrompt("Passphrase for member 2 (attempt 1 of 3): ")
+	p.sendLine(string(vecPass2))
+	for i, np := range newPasses {
+		member := i + 1
+		p.expectPrompt(fmt.Sprintf(newPassphrasePrompt, member))
+		p.sendLine(np)
+		p.expectPrompt(fmt.Sprintf(confirmPassphrasePrompt, member))
+		p.sendLine(np)
+	}
+	code := p.waitExit(60 * time.Second)
+	if code != 0 {
+		t.Fatalf("rotate exit=%d stderr=%q ctl=%q", code, p.stderr.String(), p.ctlString())
+	}
+	if p.stdout.Len() != 0 {
+		t.Fatalf("rotate wrote stdout: %q", p.stdout.String())
+	}
+	stderr := p.stderr.String()
+	if !strings.Contains(stderr, rotateReminderLine) || !strings.Contains(stderr, "fresh passphrases") || !strings.Contains(stderr, "all three") {
+		t.Fatalf("rotate stderr missing fresh-passphrase reminder: %q", stderr)
+	}
+	if !strings.Contains(stderr, fmt.Sprintf(rotateSuccessFmt, 2)) {
+		t.Fatalf("rotate stderr missing success line: %q", stderr)
+	}
+	if !strings.Contains(stderr, advisoryLine+"\n") {
+		t.Fatalf("rotate stderr missing advisory: %q", stderr)
+	}
+	if strings.Contains(stderr, string(vecBin)) {
+		t.Fatalf("rotate stderr leaked secret: %q", stderr)
+	}
+	for _, pw := range append([]string{string(vecPass1), string(vecPass2)}, newPasses...) {
+		if strings.Contains(stderr, pw) || strings.Contains(p.ctlString(), pw) {
+			t.Fatalf("rotate leaked passphrase %q in output", pw)
+		}
+	}
+	ctl := p.ctlString()
+	// Prompt order: old member 1, member 2, then new/confirm 1,2,3.
+	order := []string{
+		"Passphrase for member 1 (attempt 1 of 3): ",
+		"Passphrase for member 2 (attempt 1 of 3): ",
+		fmt.Sprintf(newPassphrasePrompt, 1),
+		fmt.Sprintf(confirmPassphrasePrompt, 1),
+		fmt.Sprintf(newPassphrasePrompt, 2),
+		fmt.Sprintf(confirmPassphrasePrompt, 2),
+		fmt.Sprintf(newPassphrasePrompt, 3),
+		fmt.Sprintf(confirmPassphrasePrompt, 3),
+	}
+	last := -1
+	for _, want := range order {
+		idx := strings.Index(ctl, want)
+		if idx < 0 || idx <= last {
+			t.Fatalf("prompt order wrong for %q in %q", want, ctl)
+		}
+		last = idx
+	}
+	p.assertEchoRestored()
+
+	// Old artifacts were never modified or deleted.
+	for i := range oldPaths {
+		info, err := os.Stat(oldPaths[i])
+		if err != nil || !os.SameFile(oldInfos[i], info) {
+			t.Fatalf("old artifact %d identity changed: %v", i+1, err)
+		}
+		got, err := os.ReadFile(oldPaths[i])
+		if err != nil || !bytes.Equal(got, oldBytes[i]) {
+			t.Fatalf("old artifact %d bytes changed", i+1)
+		}
+	}
+	assertNoFamilyvaultTemps(t, dir)
+
+	// New artifacts: generation+1, same vault ID, fresh payload and wraps.
+	var newParsed [3]vault.Artifact
+	for i, path := range outputs {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatalf("new artifact %d: %v", i+1, err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("new artifact %d mode=%o want 600", i+1, info.Mode().Perm())
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, err := vault.ParseArtifact(raw)
+		if err != nil {
+			t.Fatalf("parse new artifact %d: %v", i+1, err)
+		}
+		newParsed[i] = a
+		if a.Generation != oldParsed[0].Generation+1 {
+			t.Fatalf("new artifact %d generation=%d want %d", i+1, a.Generation, oldParsed[0].Generation+1)
+		}
+		if a.VaultID != oldParsed[0].VaultID {
+			t.Fatalf("new artifact %d vault ID changed", i+1)
+		}
+		if a.MemberIndex != i+1 {
+			t.Fatalf("new artifact %d index=%d", i+1, a.MemberIndex)
+		}
+		if bytes.Equal(a.Payload.Nonce[:], oldParsed[i].Payload.Nonce[:]) ||
+			bytes.Equal(a.Payload.Ciphertext, oldParsed[i].Payload.Ciphertext) {
+			t.Fatalf("new artifact %d reused payload material", i+1)
+		}
+		if a.Payload.Nonce != newParsed[0].Payload.Nonce || !bytes.Equal(a.Payload.Ciphertext, newParsed[0].Payload.Ciphertext) {
+			t.Fatalf("new artifact %d payload mismatch", i+1)
+		}
+		if a.MemberShare.Salt == oldParsed[i].MemberShare.Salt ||
+			a.MemberShare.Nonce == oldParsed[i].MemberShare.Nonce ||
+			a.MemberShare.Wrapped == oldParsed[i].MemberShare.Wrapped {
+			t.Fatalf("new artifact %d reused member wrap material", i+1)
+		}
+		for j := 0; j < i; j++ {
+			if a.MemberShare.Salt == newParsed[j].MemberShare.Salt ||
+				a.MemberShare.Nonce == newParsed[j].MemberShare.Nonce ||
+				a.MemberShare.Wrapped == newParsed[j].MemberShare.Wrapped {
+				t.Fatalf("new artifacts %d and %d share member material", j+1, i+1)
+			}
+		}
+	}
+
+	// All three new artifacts selftest 3/3 in a permuted flag order.
+	sp := newFakePrompter(newPasses[0], newPasses[1], newPasses[2])
+	selftestArgs := []string{"selftest", "--artifact", outputs[2], "--artifact", outputs[0], "--artifact", outputs[1]}
+	scode, sout, serr := runInProcess(t, selftestArgs, func() (termui.Prompter, error) { return sp, nil }, false)
+	if scode != 0 || sout != "" || !strings.Contains(serr, "pair 1-2: pass") || !strings.Contains(serr, "pair 1-3: pass") || !strings.Contains(serr, "pair 2-3: pass") {
+		t.Fatalf("new selftest: code=%d stdout=%q stderr=%q", scode, sout, serr)
+	}
+	if fmt.Sprint(sp.prompts) != fmt.Sprint([]string{"Passphrase for member 1: ", "Passphrase for member 2: ", "Passphrase for member 3: "}) {
+		t.Fatalf("selftest prompts=%q", sp.prompts)
+	}
+
+	// A new pair unlocks the exact binary secret.
+	up := newFakePrompter(newPasses[0], newPasses[1])
+	ucode, uout, uerr := runInProcess(t, []string{"unlock", "--artifact", outputs[0], "--artifact", outputs[1]}, func() (termui.Prompter, error) { return up, nil }, false)
+	if ucode != 0 || !bytes.Equal([]byte(uout), vecBin) || uerr != advisoryLine+"\n" {
+		t.Fatalf("new unlock: code=%d stdout=%x stderr=%q", ucode, []byte(uout), uerr)
+	}
+
+	// Old-generation artifacts still unlock the old secret after rotation.
+	op := newFakePrompter(string(vecPass1), string(vecPass2))
+	ocode, oout, oerr := runInProcess(t, []string{"unlock", "--artifact", oldPaths[0], "--artifact", oldPaths[1]}, func() (termui.Prompter, error) { return op, nil }, false)
+	if ocode != 0 || !bytes.Equal([]byte(oout), vecBin) || oerr != advisoryLine+"\n" {
+		t.Fatalf("old unlock after rotate: code=%d stdout=%x stderr=%q", ocode, []byte(oout), oerr)
+	}
+}
+
+func TestCLISelfTestPTYPassAndFailReporting(t *testing.T) {
+	paths := writeVecArtifacts(t)
+
+	// All three pairs pass; artifact flags are supplied out of index order and
+	// prompts still occur in member index order 1,2,3 with hidden input.
+	p := startCLI(t, []string{"selftest", "--artifact", paths[1], "--artifact", paths[0], "--artifact", paths[2]}, procOpts{})
+	for i, pass := range []string{string(vecPass1), string(vecPass2), string(vecPass3)} {
+		p.expectPrompt(fmt.Sprintf(selfTestPassphrasePrompt, i+1))
+		p.assertNoPassInTerminalOutput(pass)
+		p.sendLine(pass)
+	}
+	code := p.waitExit(30 * time.Second)
+	if code != 0 {
+		t.Fatalf("selftest pass exit=%d stderr=%q ctl=%q", code, p.stderr.String(), p.ctlString())
+	}
+	if p.stdout.Len() != 0 {
+		t.Fatalf("selftest wrote stdout: %q", p.stdout.String())
+	}
+	for _, line := range []string{"pair 1-2: pass\n", "pair 1-3: pass\n", "pair 2-3: pass\n"} {
+		if !strings.Contains(p.stderr.String(), line) {
+			t.Fatalf("selftest stderr %q missing %q", p.stderr.String(), line)
+		}
+	}
+	if strings.Contains(p.stderr.String(), string(vecBin)) || strings.Contains(p.ctlString(), string(vecBin)) {
+		t.Fatal("selftest printed secret")
+	}
+	ctl := p.ctlString()
+	last := -1
+	for i := 1; i <= 3; i++ {
+		want := fmt.Sprintf(selfTestPassphrasePrompt, i)
+		idx := strings.Index(ctl, want)
+		if idx < 0 || idx <= last {
+			t.Fatalf("selftest prompt order wrong for %q in %q", want, ctl)
+		}
+		last = idx
+	}
+	if strings.Contains(ctl, "attempt 2") {
+		t.Fatalf("selftest retried a prompt: %q", ctl)
+	}
+	p.assertEchoRestored()
+
+	// Wrong member 2 phrase fails pairs 1-2 and 2-3 while 1-3 passes; exit 1,
+	// zero stdout, instruction to check and rerun.
+	wp := startCLI(t, []string{"selftest", "--artifact", paths[0], "--artifact", paths[1], "--artifact", paths[2]}, procOpts{})
+	wrong := "wrong selftest passphrase"
+	for i, pass := range []string{string(vecPass1), wrong, string(vecPass3)} {
+		wp.expectPrompt(fmt.Sprintf(selfTestPassphrasePrompt, i+1))
+		wp.sendLine(pass)
+	}
+	code = wp.waitExit(30 * time.Second)
+	if code != 1 {
+		t.Fatalf("selftest fail exit=%d want 1 stderr=%q", code, wp.stderr.String())
+	}
+	if wp.stdout.Len() != 0 {
+		t.Fatalf("selftest fail wrote stdout: %q", wp.stdout.String())
+	}
+	stderr := wp.stderr.String()
+	for _, line := range []string{"pair 1-2: fail\n", "pair 1-3: pass\n", "pair 2-3: fail\n"} {
+		if !strings.Contains(stderr, line) {
+			t.Fatalf("selftest fail stderr %q missing %q", stderr, line)
+		}
+	}
+	if !strings.Contains(stderr, "rerun") || !strings.Contains(stderr, "passphrases") || !strings.Contains(stderr, "artifact") {
+		t.Fatalf("selftest fail summary missing guidance: %q", stderr)
+	}
+	if strings.Contains(stderr, wrong) || strings.Contains(stderr, string(vecBin)) || strings.Contains(wp.ctlString(), wrong) {
+		t.Fatal("selftest fail leaked passphrase or secret")
+	}
+	wp.assertEchoRestored()
 }
 
 func TestCLIUnlockSIGINTRestoresTerminal(t *testing.T) {

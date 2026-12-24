@@ -18,7 +18,11 @@ func Rotate(oldArtifacts [2][]byte, oldPassphrases [2][]byte, newPassphrases [3]
 	return rotateWith(oldArtifacts, oldPassphrases, newPassphrases, rand.Reader, deriveWrappingKey)
 }
 
-func rotateWith(oldArtifacts [2][]byte, oldPassphrases [2][]byte, newPassphrases [3][]byte, rng io.Reader, derive kdfFunc) (out [3][]byte, retErr error) {
+func rotateWith(oldArtifacts [2][]byte, oldPassphrases [2][]byte, newPassphrases [3][]byte, rng io.Reader, derive kdfFunc) ([3][]byte, error) {
+	return rotateWithHooks(oldArtifacts, oldPassphrases, newPassphrases, rng, derive, nil)
+}
+
+func rotateWithHooks(oldArtifacts [2][]byte, oldPassphrases [2][]byte, newPassphrases [3][]byte, rng io.Reader, derive kdfFunc, hooks *cryptoHooks) (out [3][]byte, retErr error) {
 	a, b, err := parsePair(oldArtifacts)
 	if err != nil {
 		return out, err
@@ -95,7 +99,7 @@ func rotateWith(oldArtifacts [2][]byte, oldPassphrases [2][]byte, newPassphrases
 		oldNorm[i] = nil
 	}
 
-	res, err := buildArtifacts(secret, newNorm, arts[0].VaultID, arts[0].Generation+1, rng, derive)
+	res, err := buildArtifactsWithHooks(secret, newNorm, arts[0].VaultID, arts[0].Generation+1, rng, derive, hooks)
 	if err != nil {
 		return out, err
 	}
@@ -120,7 +124,14 @@ func RotateWithPrompter(oldArtifacts [2][]byte,
 func rotatePrompterWith(oldArtifacts [2][]byte,
 	askOld func(memberIndex, attempt int) ([]byte, error),
 	askNew func(memberIndex int) ([]byte, error),
-	rng io.Reader, derive kdfFunc) (out [3][]byte, retErr error) {
+	rng io.Reader, derive kdfFunc) ([3][]byte, error) {
+	return rotatePrompterWithHooks(oldArtifacts, askOld, askNew, rng, derive, nil)
+}
+
+func rotatePrompterWithHooks(oldArtifacts [2][]byte,
+	askOld func(memberIndex, attempt int) ([]byte, error),
+	askNew func(memberIndex int) ([]byte, error),
+	rng io.Reader, derive kdfFunc, hooks *cryptoHooks) (out [3][]byte, retErr error) {
 	a, b, err := parsePair(oldArtifacts)
 	if err != nil {
 		return out, err
@@ -230,7 +241,7 @@ func rotatePrompterWith(oldArtifacts [2][]byte,
 		oldNorm[i] = nil
 	}
 
-	res, err := buildArtifacts(secret, newNorm, arts[0].VaultID, arts[0].Generation+1, rng, derive)
+	res, err := buildArtifactsWithHooks(secret, newNorm, arts[0].VaultID, arts[0].Generation+1, rng, derive, hooks)
 	if err != nil {
 		return out, err
 	}

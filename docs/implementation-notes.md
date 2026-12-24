@@ -290,3 +290,148 @@ Test coverage added:
   not included.
 - Windows/macOS terminal adapter behavior compiles (`windows/amd64`,
   `darwin/arm64`) but only Linux PTY runtime tests were executed here.
+
+---
+
+# Go CLI Implementation Notes — Ticket #3 (`rotate`, `selftest`)
+
+This note records the ticket #3 implementation, tests, and verification commands
+for the rotation and selftest ceremonies. It makes no benchmark or performance
+claims.
+
+## Scope implemented
+
+- `cmd/familyvault/cli.go`:
+  - `familyvault rotate --artifact x2 --out x3`:
+    - exact flag grammar/count validation (usage errors exit 2) and
+      `storage.CheckOutputPaths` precheck (duplicate/alias outputs exit 2;
+      existing files/symlinks/directories, missing/non-directory parents, and
+      invalid paths fail exit 1) before any prompt;
+    - bounded reads, strict parsing, `vault.ValidatePair`, and generation
+      `MaxUint64` rejection all before opening the terminal/prompting (specific
+      structural errors, exit 1, zero stdout/files);
+    - old-secret recovery through `vault.RotateWithPrompter` using the exact
+      `Passphrase for member <i> (attempt <k> of 3): ` hidden prompt, sorted by
+      member index, up to three attempts per member with generic
+      `unable to decrypt: wrong passphrase or damaged artifact` on post-prompt
+      authentication failure;
+    - new passphrases via the core `askNew` callback prompting
+      `New passphrase for member <i>: ` and
+      `Confirm passphrase for member <i>: `, byte-for-byte NFC comparison with
+      `vault.NormalizePassphrase`, create/rotate policy early rejection,
+      immediate abort on confirmation mismatch (no loop), all temporary buffers
+      cleared, and fresh raw slices with ownership transferred to core;
+    - a non-secret stderr reminder (`Rotation reminder: use fresh passphrases
+      for all three member roles; do not reuse old passphrases.`) emitted before
+      the first new-passphrase prompt, in addition to the help text;
+    - core enforces minimum 14 code points, ≤512 bytes, pairwise distinctness,
+      and rejection of reuse of either old entered normalized passphrase, then
+      builds fresh DEK/shares/salts/nonces/wrapped shares at generation+1 with
+      the same vault ID and verifies all three pairs before returning;
+    - publication only after core success via `storage.Publish` (0600,
+      no-clobber), old artifacts never modified/deleted, stdout always empty,
+      non-secret success line `Rotated vault generation <g+1>: wrote 3 member
+      artifacts; old artifacts were not modified.` plus the exact rotation
+      advisory line on stderr;
+    - on any failure zero stdout/new final files, no leftover temp files, old
+      artifacts/other existing outputs untouched, and exit 1;
+  - `familyvault selftest --artifact x3`:
+    - exact count/grammar usage errors exit 2; bounded reads + strict parse;
+      requires member indices exactly `{1,2,3}` distinct and matching vault ID,
+      generation, payload nonce, and payload ciphertext before any prompt
+      (specific structural errors, exit 1, zero prompts/stdout);
+    - sorts artifacts by parsed member index regardless of flag order and
+      prompts each member passphrase once hidden in order 1..3 using
+      `Passphrase for member <i>: ` (no retries), clearing buffers on all paths;
+    - calls `vault.SelfTest` (unwrap each share once, test all three pairs),
+      writes only `pair <i>-<j>: pass|fail` in order 1-2, 1-3, 2-3 plus a
+      summary to stderr, never prints secret/passphrases, keeps stdout zero
+      bytes, and exits 0 only when all three pairs pass (else exit 1 with
+      instruction to check member passphrases/artifact integrity and rerun);
+  - rotated `rotate`/`selftest` command wiring updated in `run`, while keeping
+    existing `create`/`unlock` behavior and help/usage guidance.
+- `vault/hooks.go`, `vault/create.go`, `vault/unlock.go`, `vault/rotate.go`:
+  - added unexported local `cryptoHooks` test seam (no package-level mutable
+    state; production callers pass nil and use `sealAESGCM`/`openAESGCM`) so
+    rotation fault-injection tests can exercise AEAD seal/open failures during
+    fresh artifact construction and pre-write verification;
+  - preserved all existing unexported function signatures as wrappers
+    (`buildArtifacts`, `rotateWith`, `rotatePrompterWith`, `wrapShare`,
+    `unwrapShareNorm`, `combineAndDecrypt`, `decryptPairNorm`) and added
+    hook-aware internal variants used only by tests; all zeroization and
+    ownership behavior is unchanged.
+
+## Tests added/extended
+
+- `cmd/familyvault/cli_test.go` unit tests:
+  - rotate pre-prompt structural/output prechecks: malformed/duplicate/mismatch/
+    missing/directory old artifacts, generation `MaxUint64`, existing output
+    (bytes+inode preserved), output aliasing old input, duplicate outputs (exit
+    2), no prompts/files on any precheck failure;
+  - rotate old retry limit: three wrong attempts produce only the three member-1
+    attempt prompts, generic auth stderr only, no new prompts/files, old
+    artifacts bytes/inodes unchanged, prompt buffers cleared;
+  - rotate policy/prompt failures with zero new files/temps and old untouched:
+    duplicate new passphrases, reuse of either first or second old entered
+    phrase, confirmation mismatch aborting before next member, short new phrase
+    policy rejection, old/new prompt read errors, no controlling TTY fail-closed;
+  - rotate publish failure (read-only destination directory) after full core
+    rotation leaves zero final/temp files, zero stdout, no success/advisory, old
+    artifacts untouched;
+  - selftest pre-prompt structural validation: malformed, duplicate indices,
+    vault/generation/payload-nonce/payload-ciphertext mismatches, missing third
+    path, directory artifact, wrong count usage exit 2;
+  - selftest all-pass reporting with permuted artifact flags proving prompt
+    order 1,2,3 and matching passphrase/artifact pairing, success summary,
+    cleared buffers, empty stdout; wrong member-2 phrase reports
+    `pair 1-2: fail`, `pair 1-3: pass`, `pair 2-3: fail`, rerun/check guidance,
+    exit 1, never prints secret/passphrase; prompt read error aborts nonzero
+    without retry.
+- `cmd/familyvault/pty_linux_test.go` PTY end-to-end tests:
+  - full `rotate` PTY run with old artifacts supplied out of index order:
+    hidden old/new/confirm prompts in exact order, no echo, echo restored,
+    fresh-passphrase reminder text, success generation-2 line + exact advisory
+    on stderr, zero stdout, 0600 outputs, no leftover temps, old artifacts
+    bytes/inodes untouched, same vault ID, generation+1, fresh payload
+    nonce/ciphertext and fresh member salts/nonces/wrapped shares; new
+    generation artifacts pass `selftest` 3/3 (permuted flags) and a new pair unlocks the
+    exact binary secret; old pair still unlocks the old secret after rotation;
+  - `selftest` PTY all-pass with permuted flags prompting members 1,2,3 with
+    hidden input and zero stdout, plus wrong-member-2 failure reporting two
+    failed pairs, one passing pair, rerun guidance, exit 1, echo restored, and
+    no secret/passphrase in terminal/stderr output.
+- `vault/rotate_selftest_test.go` core fault-injection tests using the local
+  hook seam: payload seal failure, share-wrap seal failure, pre-write open
+  failure, new-build KDF failure, and prompter callback buffer cleanup on seal
+  failure; each asserts `ErrVerify`/`ErrIO`, zero returned artifacts, old
+  artifacts unchanged, derived/normalized buffers zeroed (existing RNG and
+  verification-failure tests continue to cover those paths).
+
+## Verification commands and results
+
+Run from the repository root:
+
+```sh
+export PATH=/usr/local/go/bin:$PATH
+
+go vet ./...
+# clean
+
+CGO_ENABLED=0 go test ./... -count=1 -timeout 240s
+# ok familyvault/cmd/familyvault 22.426s
+# ok familyvault/internal/storage 0.029s
+# ? familyvault/internal/termui [no test files]
+# ok familyvault/vault 4.784s
+
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o /tmp/opencode/familyvault-t3.exe ./cmd/familyvault
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o /tmp/opencode/familyvault-t3-darwin ./cmd/familyvault
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/opencode/familyvault-t3-linux ./cmd/familyvault
+# all cross-compiles succeeded (compiled only; no Windows/macOS runtime PTY run)
+```
+
+## Unresolved / deferred
+
+- Windows/macOS terminal adapter runtime PTY behavior still relies on Linux PTY
+  execution; cross-compiles were verified only.
+- Crash/kill between publication links remains covered by the documented crash
+  model and storage rollback tests, not a SIGKILL-at-link harness.

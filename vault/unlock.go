@@ -58,6 +58,10 @@ func parsePair(artifacts [2][]byte) (a, b Artifact, err error) {
 // clears the derived key. Authentication failures return ErrAuthentication
 // directly; KDF/operational failures preserve their typed classification.
 func unwrapShareNorm(a Artifact, passNorm []byte, derive kdfFunc) ([]byte, error) {
+	return unwrapShareNormWithOpen(a, passNorm, derive, openAESGCM)
+}
+
+func unwrapShareNormWithOpen(a Artifact, passNorm []byte, derive kdfFunc, open func(key, nonce, ciphertext, aad []byte) ([]byte, error)) ([]byte, error) {
 	key, err := derive(passNorm, a.MemberShare.Salt[:])
 	if err != nil {
 		if key != nil {
@@ -71,7 +75,7 @@ func unwrapShareNorm(a Artifact, passNorm []byte, derive kdfFunc) ([]byte, error
 	}
 	shareAAD := aadShare(a.VaultID, a.Generation, a.MemberIndex)
 	defer zeroBytes(shareAAD)
-	share, err := openAESGCM(key, a.MemberShare.Nonce[:], a.MemberShare.Wrapped[:], shareAAD)
+	share, err := open(key, a.MemberShare.Nonce[:], a.MemberShare.Wrapped[:], shareAAD)
 	if err != nil {
 		return nil, ErrAuthentication
 	}
@@ -82,6 +86,10 @@ func unwrapShareNorm(a Artifact, passNorm []byte, derive kdfFunc) ([]byte, error
 // All post-unwrap failures (malformed share, duplicate/zero x, index mismatch,
 // payload authentication or length) return ErrAuthentication directly.
 func combineAndDecrypt(a1 Artifact, share1 []byte, a2 Artifact, share2 []byte) ([]byte, error) {
+	return combineAndDecryptWithOpen(a1, share1, a2, share2, openAESGCM)
+}
+
+func combineAndDecryptWithOpen(a1 Artifact, share1 []byte, a2 Artifact, share2 []byte, open func(key, nonce, ciphertext, aad []byte) ([]byte, error)) ([]byte, error) {
 	dek, err := combineShares(a1.MemberIndex, share1, a2.MemberIndex, share2)
 	if err != nil {
 		return nil, ErrAuthentication
@@ -89,7 +97,7 @@ func combineAndDecrypt(a1 Artifact, share1 []byte, a2 Artifact, share2 []byte) (
 	defer zeroBytes(dek)
 	payloadAAD := aadPayload(a1.VaultID, a1.Generation)
 	defer zeroBytes(payloadAAD)
-	pt, err := openAESGCM(dek, a1.Payload.Nonce[:], a1.Payload.Ciphertext, payloadAAD)
+	pt, err := open(dek, a1.Payload.Nonce[:], a1.Payload.Ciphertext, payloadAAD)
 	if err != nil {
 		return nil, ErrAuthentication
 	}

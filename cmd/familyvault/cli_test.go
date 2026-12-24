@@ -19,6 +19,8 @@ const testVecArtifact3 = `{"format":"family-vault-member/v1","vault_id":"AAECAwQ
 type fakePrompter struct {
 	lines   [][]byte
 	returns [][]byte
+	prompts []string
+	errOn   map[int]error // 1-based prompt number that fails before returning a line
 	closed  bool
 }
 
@@ -31,6 +33,10 @@ func newFakePrompter(lines ...string) *fakePrompter {
 }
 
 func (f *fakePrompter) Prompt(prompt string) ([]byte, error) {
+	f.prompts = append(f.prompts, prompt)
+	if err, ok := f.errOn[len(f.prompts)]; ok {
+		return nil, err
+	}
 	if len(f.lines) == 0 {
 		return nil, errors.New("unexpected prompt: " + prompt)
 	}
@@ -325,28 +331,504 @@ func TestUnlockTTYRefusalBeforePrompt(t *testing.T) {
 	}
 }
 
-func TestRotateAndSelftestNotImplemented(t *testing.T) {
+func writeTestArtifacts(t *testing.T) ([3]string, [3][]byte) {
+	t.Helper()
 	dir := t.TempDir()
-	o1 := filepath.Join(dir, "o1")
-	o2 := filepath.Join(dir, "o2")
-	o3 := filepath.Join(dir, "o3")
-	code, out, errOut := runInProcess(t, []string{"rotate", "--artifact", "a", "--artifact", "b", "--out", o1, "--out", o2, "--out", o3}, nil, false)
-	if code != 1 || out != "" || !strings.Contains(errOut, "rotate is not yet implemented") {
-		t.Fatalf("rotate: code=%d stdout=%q stderr=%q", code, out, errOut)
+	paths := [3]string{
+		filepath.Join(dir, "a1.json"),
+		filepath.Join(dir, "a2.json"),
+		filepath.Join(dir, "a3.json"),
 	}
-	for _, p := range []string{o1, o2, o3} {
+	contents := [3]string{testVecArtifact1, testVecArtifact2, testVecArtifact3}
+	var data [3][]byte
+	for i := range paths {
+		data[i] = []byte(contents[i])
+		writeFile(t, paths[i], contents[i])
+	}
+	return paths, data
+}
+
+func rotateArgs(oldPaths [2]string, outputs [3]string) []string {
+	return []string{
+		"rotate",
+		"--artifact", oldPaths[0], "--artifact", oldPaths[1],
+		"--out", outputs[0], "--out", outputs[1], "--out", outputs[2],
+	}
+}
+
+func assertOutputsAbsent(t *testing.T, outputs [3]string) {
+	t.Helper()
+	for _, p := range outputs {
 		if _, err := os.Lstat(p); !os.IsNotExist(err) {
-			t.Fatalf("rotate created file: %s", p)
+			t.Fatalf("unexpected output file %s", p)
 		}
 	}
-	code, out, errOut = runInProcess(t, []string{"selftest", "--artifact", "a", "--artifact", "b", "--artifact", "c"}, nil, false)
-	if code != 1 || out != "" || !strings.Contains(errOut, "selftest is not yet implemented") {
-		t.Fatalf("selftest: code=%d stdout=%q stderr=%q", code, out, errOut)
+}
+
+func assertNoFamilyvaultTemps(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
 	}
-	// rotate output duplicates are still a usage error before work.
-	code, _, _ = runInProcess(t, []string{"rotate", "--artifact", "a", "--artifact", "b", "--out", o1, "--out", o1, "--out", o2}, nil, false)
-	if code != 2 {
-		t.Fatalf("rotate duplicate outputs exit=%d want 2", code)
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, ".familyvault-") && strings.HasSuffix(name, ".tmp") {
+			t.Fatalf("leftover temp file %s", name)
+		}
+	}
+}
+
+func TestRotateStructuralAndOutputPrechecksBeforePrompt(t *testing.T) {
+	oldPaths, oldBytes := writeTestArtifacts(t)
+	dir := t.TempDir()
+	outputs := [3]string{filepath.Join(dir, "n1.json"), filepath.Join(dir, "n2.json"), filepath.Join(dir, "n3.json")}
+
+	writeVariant := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		writeFile(t, p, content)
+		return p
+	}
+	malformed := writeVariant("malformed.json", `{"format":`)
+	dupIndex := writeVariant("dupidx.json", testVecArtifact1)
+	mismatchVault := writeVariant("vault.json", strings.Replace(testVecArtifact2, `"AAECAwQFBgcICQoLDA0ODw"`, `"AQIDBAUGBwgJCgsMDQ4PEA"`, 1))
+	mismatchPayload := writeVariant("payload.json", strings.Replace(testVecArtifact2, `"ciphertext":"ff-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"`, `"ciphertext":"gf-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"`, 1))
+	maxGen1 := writeVariant("max1.json", strings.Replace(testVecArtifact1, `"generation":1`, `"generation":18446744073709551615`, 1))
+	maxGen2 := writeVariant("max2.json", strings.Replace(testVecArtifact2, `"generation":1`, `"generation":18446744073709551615`, 1))
+
+	cases := []struct {
+		name string
+		args []string
+		want string
+		code int
+	}{
+		{"malformed old", rotateArgs([2]string{oldPaths[0], malformed}, outputs), "artifact 2", 1},
+		{"duplicate old index", rotateArgs([2]string{oldPaths[0], dupIndex}, outputs), "duplicate member_index", 1},
+		{"vault mismatch", rotateArgs([2]string{oldPaths[0], mismatchVault}, outputs), "vault_id mismatch", 1},
+		{"payload mismatch", rotateArgs([2]string{oldPaths[0], mismatchPayload}, outputs), "payload ciphertext mismatch", 1},
+		{"missing old", rotateArgs([2]string{oldPaths[0], filepath.Join(dir, "missing")}, outputs), "artifact 2", 1},
+		{"directory old", rotateArgs([2]string{oldPaths[0], dir}, outputs), "artifact 2", 1},
+		{"generation max", rotateArgs([2]string{maxGen1, maxGen2}, outputs), "generation", 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			code, out, errOut := runInProcess(t, tc.args, noPromptOpener(&called), false)
+			if code != tc.code {
+				t.Fatalf("code=%d want %d (stdout=%q stderr=%q)", code, tc.code, out, errOut)
+			}
+			if called {
+				t.Fatal("prompted despite pre-prompt validation failure")
+			}
+			if out != "" {
+				t.Fatalf("stdout nonempty: %q", out)
+			}
+			if !strings.Contains(errOut, tc.want) {
+				t.Fatalf("stderr %q missing %q", errOut, tc.want)
+			}
+			assertOutputsAbsent(t, outputs)
+			for i := range oldPaths {
+				got, err := os.ReadFile(oldPaths[i])
+				if err != nil || !bytes.Equal(got, oldBytes[i]) {
+					t.Fatalf("old artifact %d changed", i+1)
+				}
+			}
+		})
+	}
+
+	t.Run("existing output path", func(t *testing.T) {
+		existing := filepath.Join(dir, "existing.json")
+		writeFile(t, existing, "keep-me")
+		before, err := os.Stat(existing)
+		if err != nil {
+			t.Fatal(err)
+		}
+		called := false
+		code, out, errOut := runInProcess(t, rotateArgs([2]string{oldPaths[0], oldPaths[1]}, [3]string{existing, outputs[1], outputs[2]}), noPromptOpener(&called), false)
+		if code != 1 || called || out != "" || !strings.Contains(errOut, "already exists") {
+			t.Fatalf("existing output: code=%d called=%v stdout=%q stderr=%q", code, called, out, errOut)
+		}
+		after, err := os.Stat(existing)
+		if err != nil || !os.SameFile(before, after) {
+			t.Fatalf("existing output identity changed: %v", err)
+		}
+		got, err := os.ReadFile(existing)
+		if err != nil || string(got) != "keep-me" {
+			t.Fatalf("existing output changed: %q err=%v", got, err)
+		}
+		assertOutputsAbsent(t, outputs)
+	})
+
+	t.Run("output aliases existing old artifact", func(t *testing.T) {
+		called := false
+		code, out, errOut := runInProcess(t, rotateArgs([2]string{oldPaths[0], oldPaths[1]}, [3]string{oldPaths[0], outputs[1], outputs[2]}), noPromptOpener(&called), false)
+		if code != 1 || called || out != "" || !strings.Contains(errOut, "already exists") {
+			t.Fatalf("output alias input: code=%d called=%v stdout=%q stderr=%q", code, called, out, errOut)
+		}
+		for i := range oldPaths {
+			got, err := os.ReadFile(oldPaths[i])
+			if err != nil || !bytes.Equal(got, oldBytes[i]) {
+				t.Fatalf("old artifact %d changed", i+1)
+			}
+		}
+	})
+
+	t.Run("duplicate outputs usage error", func(t *testing.T) {
+		called := false
+		code, out, errOut := runInProcess(t, rotateArgs([2]string{oldPaths[0], oldPaths[1]}, [3]string{outputs[0], outputs[0], outputs[1]}), noPromptOpener(&called), false)
+		if code != 2 || called || out != "" || errOut == "" {
+			t.Fatalf("duplicate outputs: code=%d called=%v stdout=%q stderr=%q", code, called, out, errOut)
+		}
+	})
+}
+
+func TestRotateOldRetryLimitAndGenericError(t *testing.T) {
+	oldPaths, oldBytes := writeTestArtifacts(t)
+	oldInfos := [2]os.FileInfo{}
+	for i := 0; i < 2; i++ {
+		info, err := os.Stat(oldPaths[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldInfos[i] = info
+	}
+	outputs := tempThreeOutputs(t)
+	fp := newFakePrompter("wrong old phrase one", "wrong old phrase two", "wrong old phrase three")
+	code, out, errOut := runInProcess(t, rotateArgs([2]string{oldPaths[0], oldPaths[1]}, outputs), func() (termui.Prompter, error) { return fp, nil }, false)
+	if code != 1 || out != "" {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, out, errOut)
+	}
+	if errOut != genericAuthText+"\n" {
+		t.Fatalf("stderr=%q want generic auth only", errOut)
+	}
+	wantPrompts := []string{
+		"Passphrase for member 1 (attempt 1 of 3): ",
+		"Passphrase for member 1 (attempt 2 of 3): ",
+		"Passphrase for member 1 (attempt 3 of 3): ",
+	}
+	if fmt.Sprint(fp.prompts) != fmt.Sprint(wantPrompts) {
+		t.Fatalf("prompts=%q want=%q", fp.prompts, wantPrompts)
+	}
+	fp.assertReturnedCleared(t)
+	assertOutputsAbsent(t, outputs)
+	for i := 0; i < 2; i++ {
+		info, err := os.Stat(oldPaths[i])
+		if err != nil || !os.SameFile(oldInfos[i], info) {
+			t.Fatalf("old artifact %d identity changed", i+1)
+		}
+		got, err := os.ReadFile(oldPaths[i])
+		if err != nil || !bytes.Equal(got, oldBytes[i]) {
+			t.Fatalf("old artifact %d changed", i+1)
+		}
+	}
+	if !fp.closed {
+		t.Fatal("prompter not closed")
+	}
+}
+
+func TestRotatePolicyAndPromptFailuresNoFiles(t *testing.T) {
+	oldPaths, oldBytes := writeTestArtifacts(t)
+	newPass := []string{
+		"fresh correct horse battery one",
+		"fresh correct horse battery two",
+		"fresh correct horse battery three",
+	}
+
+	t.Run("duplicate new passphrases", func(t *testing.T) {
+		dir := t.TempDir()
+		outputs := threePathsFor(dir)
+		fp := newFakePrompter(
+			string(vecPass1), string(vecPass2),
+			newPass[0], newPass[0],
+			newPass[0], newPass[0],
+			newPass[2], newPass[2],
+		)
+		code, out, errOut := runInProcess(t, rotateArgs([2]string{oldPaths[0], oldPaths[1]}, outputs), func() (termui.Prompter, error) { return fp, nil }, false)
+		if code != 1 || out != "" || !strings.Contains(errOut, "distinct") {
+			t.Fatalf("duplicate new: code=%d stdout=%q stderr=%q", code, out, errOut)
+		}
+		if strings.Contains(errOut, newPass[0]) {
+			t.Fatalf("passphrase leaked: %q", errOut)
+		}
+		if len(fp.prompts) != 8 {
+			t.Fatalf("prompts=%d want 8", len(fp.prompts))
+		}
+		fp.assertReturnedCleared(t)
+		assertOutputsAbsent(t, outputs)
+		assertNoFamilyvaultTemps(t, dir)
+		for i := range oldPaths {
+			got, _ := os.ReadFile(oldPaths[i])
+			if !bytes.Equal(got, oldBytes[i]) {
+				t.Fatalf("old artifact %d changed", i+1)
+			}
+		}
+	})
+
+	for name, reuse := range map[string]string{
+		"reuse first old phrase":  string(vecPass1),
+		"reuse second old phrase": string(vecPass2),
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			outputs := threePathsFor(dir)
+			fp := newFakePrompter(
+				string(vecPass1), string(vecPass2),
+				newPass[0], newPass[0],
+				reuse, reuse,
+				newPass[2], newPass[2],
+			)
+			code, out, errOut := runInProcess(t, rotateArgs([2]string{oldPaths[0], oldPaths[1]}, outputs), func() (termui.Prompter, error) { return fp, nil }, false)
+			if code != 1 || out != "" || !strings.Contains(errOut, "old passphrases") {
+				t.Fatalf("reuse old: code=%d stdout=%q stderr=%q", code, out, errOut)
+			}
+			if strings.Contains(errOut, reuse) || strings.Contains(errOut, newPass[0]) {
+				t.Fatalf("passphrase leaked: %q", errOut)
+			}
+			fp.assertReturnedCleared(t)
+			assertOutputsAbsent(t, outputs)
+			assertNoFamilyvaultTemps(t, dir)
+		})
+	}
+
+	t.Run("confirmation mismatch aborts before next member", func(t *testing.T) {
+		dir := t.TempDir()
+		outputs := threePathsFor(dir)
+		fp := newFakePrompter(
+			string(vecPass1), string(vecPass2),
+			newPass[0], "mismatched confirmation phrase",
+		)
+		code, out, errOut := runInProcess(t, rotateArgs([2]string{oldPaths[0], oldPaths[1]}, outputs), func() (termui.Prompter, error) { return fp, nil }, false)
+		if code != 1 || out != "" || !strings.Contains(errOut, "confirmation does not match") {
+			t.Fatalf("confirmation mismatch: code=%d stdout=%q stderr=%q", code, out, errOut)
+		}
+		if len(fp.prompts) != 4 || strings.Contains(strings.Join(fp.prompts, "\n"), "member 2:") {
+			t.Fatalf("prompts=%q want old1, old2, new1, confirm1", fp.prompts)
+		}
+		fp.assertReturnedCleared(t)
+		assertOutputsAbsent(t, outputs)
+	})
+
+	t.Run("short new passphrase policy failure", func(t *testing.T) {
+		dir := t.TempDir()
+		outputs := threePathsFor(dir)
+		fp := newFakePrompter(
+			string(vecPass1), string(vecPass2),
+			"short", "short",
+		)
+		code, out, errOut := runInProcess(t, rotateArgs([2]string{oldPaths[0], oldPaths[1]}, outputs), func() (termui.Prompter, error) { return fp, nil }, false)
+		if code != 1 || out != "" || !strings.Contains(errOut, "at least 14") {
+			t.Fatalf("short new: code=%d stdout=%q stderr=%q", code, out, errOut)
+		}
+		if len(fp.prompts) != 4 {
+			t.Fatalf("prompts=%d want 4", len(fp.prompts))
+		}
+		fp.assertReturnedCleared(t)
+		assertOutputsAbsent(t, outputs)
+	})
+
+	t.Run("old prompt read error aborts", func(t *testing.T) {
+		dir := t.TempDir()
+		outputs := threePathsFor(dir)
+		fp := newFakePrompter()
+		fp.errOn = map[int]error{1: errors.New("terminal read failed")}
+		code, out, errOut := runInProcess(t, rotateArgs([2]string{oldPaths[0], oldPaths[1]}, outputs), func() (termui.Prompter, error) { return fp, nil }, false)
+		if code != 1 || out != "" || !strings.Contains(errOut, "terminal read failed") {
+			t.Fatalf("old prompt error: code=%d stdout=%q stderr=%q", code, out, errOut)
+		}
+		assertOutputsAbsent(t, outputs)
+	})
+
+	t.Run("new prompt read error aborts", func(t *testing.T) {
+		dir := t.TempDir()
+		outputs := threePathsFor(dir)
+		fp := newFakePrompter(string(vecPass1), string(vecPass2))
+		fp.errOn = map[int]error{3: errors.New("new terminal read failed")}
+		code, out, errOut := runInProcess(t, rotateArgs([2]string{oldPaths[0], oldPaths[1]}, outputs), func() (termui.Prompter, error) { return fp, nil }, false)
+		if code != 1 || out != "" || !strings.Contains(errOut, "new terminal read failed") {
+			t.Fatalf("new prompt error: code=%d stdout=%q stderr=%q", code, out, errOut)
+		}
+		fp.assertReturnedCleared(t)
+		assertOutputsAbsent(t, outputs)
+	})
+
+	t.Run("no controlling tty fails closed before files", func(t *testing.T) {
+		dir := t.TempDir()
+		outputs := threePathsFor(dir)
+		code, out, errOut := runInProcess(t, rotateArgs([2]string{oldPaths[0], oldPaths[1]}, outputs), func() (termui.Prompter, error) {
+			return nil, errors.New("controlling terminal unavailable")
+		}, false)
+		if code != 1 || out != "" || !strings.Contains(errOut, "controlling terminal") {
+			t.Fatalf("no tty: code=%d stdout=%q stderr=%q", code, out, errOut)
+		}
+		assertOutputsAbsent(t, outputs)
+	})
+}
+
+func TestSelfTestStructuralPrechecksBeforePrompt(t *testing.T) {
+	paths, _ := writeTestArtifacts(t)
+	dir := t.TempDir()
+	writeVariant := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		writeFile(t, p, content)
+		return p
+	}
+	malformed := writeVariant("malformed.json", "not json")
+	dup := writeVariant("dupidx.json", testVecArtifact1)
+	mismatchVault := writeVariant("vault.json", strings.Replace(testVecArtifact2, `"AAECAwQFBgcICQoLDA0ODw"`, `"AQIDBAUGBwgJCgsMDQ4PEA"`, 1))
+	mismatchGen := writeVariant("gen.json", strings.Replace(testVecArtifact2, `"generation":1`, `"generation":2`, 1))
+	mismatchNonce := writeVariant("nonce.json", strings.Replace(testVecArtifact2, `"nonce":"EBESExQVFhcYGRob"`, `"nonce":"FBESExQVFhcYGRob"`, 1))
+	mismatchPayload := writeVariant("payload.json", strings.Replace(testVecArtifact2, `"ciphertext":"ff-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"`, `"ciphertext":"gf-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"`, 1))
+	duplicateTriple := writeVariant("dup-second.json", testVecArtifact2)
+	dupTriplePath := writeVariant("dup-third.json", testVecArtifact2)
+
+	cases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"malformed", []string{"selftest", "--artifact", paths[0], "--artifact", malformed, "--artifact", paths[2]}, "artifact 2"},
+		{"duplicate index", []string{"selftest", "--artifact", paths[0], "--artifact", dup, "--artifact", paths[2]}, "duplicate member_index"},
+		{"duplicate second and third", []string{"selftest", "--artifact", paths[0], "--artifact", duplicateTriple, "--artifact", dupTriplePath}, "duplicate member_index"},
+		{"vault mismatch", []string{"selftest", "--artifact", paths[0], "--artifact", mismatchVault, "--artifact", paths[2]}, "vault_id mismatch"},
+		{"generation mismatch", []string{"selftest", "--artifact", paths[0], "--artifact", mismatchGen, "--artifact", paths[2]}, "generation mismatch"},
+		{"payload nonce mismatch", []string{"selftest", "--artifact", paths[0], "--artifact", mismatchNonce, "--artifact", paths[2]}, "payload nonce mismatch"},
+		{"payload mismatch", []string{"selftest", "--artifact", paths[0], "--artifact", mismatchPayload, "--artifact", paths[2]}, "payload ciphertext mismatch"},
+		{"missing third", []string{"selftest", "--artifact", paths[0], "--artifact", paths[1], "--artifact", filepath.Join(dir, "missing")}, "artifact 3"},
+		{"directory artifact", []string{"selftest", "--artifact", paths[0], "--artifact", paths[1], "--artifact", dir}, "artifact 3"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			code, out, errOut := runInProcess(t, tc.args, noPromptOpener(&called), false)
+			if code != 1 || called || out != "" {
+				t.Fatalf("code=%d called=%v stdout=%q stderr=%q", code, called, out, errOut)
+			}
+			if !strings.Contains(errOut, tc.want) {
+				t.Fatalf("stderr %q missing %q", errOut, tc.want)
+			}
+		})
+	}
+
+	t.Run("wrong count usage", func(t *testing.T) {
+		called := false
+		code, out, errOut := runInProcess(t, []string{"selftest", "--artifact", paths[0], "--artifact", paths[1]}, noPromptOpener(&called), false)
+		if code != 2 || called || out != "" || errOut == "" {
+			t.Fatalf("wrong count: code=%d called=%v stdout=%q stderr=%q", code, called, out, errOut)
+		}
+	})
+}
+
+func TestSelfTestReportingAndPromptOrder(t *testing.T) {
+	paths, _ := writeTestArtifacts(t)
+
+	t.Run("all pass with permuted artifact flags prompts index order", func(t *testing.T) {
+		fp := newFakePrompter(string(vecPass1), string(vecPass2), string(vecPass3))
+		args := []string{"selftest", "--artifact", paths[2], "--artifact", paths[0], "--artifact", paths[1]}
+		code, out, errOut := runInProcess(t, args, func() (termui.Prompter, error) { return fp, nil }, false)
+		if code != 0 || out != "" {
+			t.Fatalf("all pass: code=%d stdout=%q stderr=%q", code, out, errOut)
+		}
+		wantPrompts := []string{
+			"Passphrase for member 1: ",
+			"Passphrase for member 2: ",
+			"Passphrase for member 3: ",
+		}
+		if fmt.Sprint(fp.prompts) != fmt.Sprint(wantPrompts) {
+			t.Fatalf("prompts=%q want=%q", fp.prompts, wantPrompts)
+		}
+		for _, line := range []string{"pair 1-2: pass\n", "pair 1-3: pass\n", "pair 2-3: pass\n"} {
+			if !strings.Contains(errOut, line) {
+				t.Fatalf("stderr %q missing %q", errOut, line)
+			}
+		}
+		if !strings.Contains(errOut, "all 3 pairs passed") {
+			t.Fatalf("missing success summary: %q", errOut)
+		}
+		if strings.Contains(errOut, string(vecBin)) {
+			t.Fatalf("secret appeared in stderr: %q", errOut)
+		}
+		fp.assertReturnedCleared(t)
+		if !fp.closed {
+			t.Fatal("prompter not closed")
+		}
+	})
+
+	t.Run("wrong member 2 fails two pairs and reports rerun", func(t *testing.T) {
+		fp := newFakePrompter(string(vecPass1), "wrong fresh passphrase phrase", string(vecPass3))
+		args := []string{"selftest", "--artifact", paths[0], "--artifact", paths[1], "--artifact", paths[2]}
+		code, out, errOut := runInProcess(t, args, func() (termui.Prompter, error) { return fp, nil }, false)
+		if code != 1 || out != "" {
+			t.Fatalf("wrong phrase: code=%d stdout=%q stderr=%q", code, out, errOut)
+		}
+		for _, line := range []string{"pair 1-2: fail\n", "pair 1-3: pass\n", "pair 2-3: fail\n"} {
+			if !strings.Contains(errOut, line) {
+				t.Fatalf("stderr %q missing %q", errOut, line)
+			}
+		}
+		if !strings.Contains(errOut, "rerun") || !strings.Contains(errOut, "passphrases") || !strings.Contains(errOut, "artifact") {
+			t.Fatalf("failure summary missing rerun guidance: %q", errOut)
+		}
+		if strings.Contains(errOut, "wrong fresh passphrase phrase") || strings.Contains(errOut, string(vecBin)) {
+			t.Fatalf("secret/passphrase leaked: %q", errOut)
+		}
+		fp.assertReturnedCleared(t)
+	})
+
+	t.Run("prompt read error aborts nonzero without retry", func(t *testing.T) {
+		fp := newFakePrompter(string(vecPass1))
+		fp.errOn = map[int]error{2: errors.New("selftest terminal failure")}
+		args := []string{"selftest", "--artifact", paths[0], "--artifact", paths[1], "--artifact", paths[2]}
+		code, out, errOut := runInProcess(t, args, func() (termui.Prompter, error) { return fp, nil }, false)
+		if code != 1 || out != "" || !strings.Contains(errOut, "selftest terminal failure") {
+			t.Fatalf("prompt error: code=%d stdout=%q stderr=%q", code, out, errOut)
+		}
+		if len(fp.prompts) != 2 {
+			t.Fatalf("prompts=%d want 2 (no retry)", len(fp.prompts))
+		}
+		fp.assertReturnedCleared(t)
+	})
+}
+
+func TestRotatePublishFailureLeavesNoFilesOldUntouched(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory mode")
+	}
+	oldPaths, oldBytes := writeTestArtifacts(t)
+	dir := t.TempDir()
+	outputs := threePathsFor(dir)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o700)
+	newPass := []string{
+		"fresh correct horse battery one",
+		"fresh correct horse battery two",
+		"fresh correct horse battery three",
+	}
+	fp := newFakePrompter(
+		string(vecPass1), string(vecPass2),
+		newPass[0], newPass[0],
+		newPass[1], newPass[1],
+		newPass[2], newPass[2],
+	)
+	code, out, errOut := runInProcess(t, rotateArgs([2]string{oldPaths[0], oldPaths[1]}, outputs), func() (termui.Prompter, error) { return fp, nil }, false)
+	if code != 1 || out != "" {
+		t.Fatalf("publish failure: code=%d stdout=%q stderr=%q", code, out, errOut)
+	}
+	if !strings.Contains(errOut, "temporary file") && !strings.Contains(errOut, "permission denied") {
+		t.Fatalf("publish failure stderr=%q", errOut)
+	}
+	if strings.Contains(errOut, rotateSuccessFmt[:10]) || strings.Contains(errOut, advisoryLine) {
+		t.Fatalf("success/advisory printed on publish failure: %q", errOut)
+	}
+	fp.assertReturnedCleared(t)
+	assertOutputsAbsent(t, outputs)
+	assertNoFamilyvaultTemps(t, dir)
+	for i := range oldPaths {
+		got, err := os.ReadFile(oldPaths[i])
+		if err != nil || !bytes.Equal(got, oldBytes[i]) {
+			t.Fatalf("old artifact %d changed", i+1)
+		}
 	}
 }
 

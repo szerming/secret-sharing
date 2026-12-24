@@ -404,6 +404,135 @@ func TestRotateGenerationBoundsAndVerificationFailure(t *testing.T) {
 	}
 }
 
+func TestRotateFaultInjectionAEADAndKDF(t *testing.T) {
+	secret := []byte("rotation fault injection secret")
+	oldPasses := [3][]byte{
+		[]byte("old correct horse battery 1"),
+		[]byte("old correct horse battery 2"),
+		[]byte("old correct horse battery 3"),
+	}
+	newPasses := [3][]byte{
+		[]byte("new correct horse battery 1"),
+		[]byte("new correct horse battery 2"),
+		[]byte("new correct horse battery 3"),
+	}
+	arts := fastArtifacts(t, secret, oldPasses)
+	oldCopies := [3][]byte{cloneBytes(arts[0]), cloneBytes(arts[1]), cloneBytes(arts[2])}
+	oldPairPasses := [2][]byte{oldPasses[0], oldPasses[1]}
+
+	checkClean := func(t *testing.T, out [3][]byte) {
+		t.Helper()
+		if !artifactsZero(out) {
+			t.Fatal("fault injection returned artifacts")
+		}
+		for i := 0; i < 3; i++ {
+			if !bytes.Equal(arts[i], oldCopies[i]) {
+				t.Fatalf("fault injection modified old artifact %d", i+1)
+			}
+		}
+	}
+
+	t.Run("payload seal failure", func(t *testing.T) {
+		sentinel := errors.New("payload seal failure")
+		capture, kdf := newCapturingKDF(fastKDF)
+		out, err := rotateWithHooks(firstTwo(arts), oldPairPasses, newPasses, bytes.NewReader(shiftedPatternBytes(512, 17)), kdf, &cryptoHooks{
+			seal: func(key, nonce, plaintext, aad []byte) ([]byte, error) { return nil, sentinel },
+		})
+		if !errors.Is(err, ErrVerify) || !errors.Is(err, sentinel) {
+			t.Fatalf("payload seal error: %v", err)
+		}
+		checkClean(t, out)
+		capture.assertAllZero(t)
+	})
+
+	t.Run("share wrap seal failure", func(t *testing.T) {
+		sentinel := errors.New("share seal failure")
+		sealCalls := 0
+		capture, kdf := newCapturingKDF(fastKDF)
+		out, err := rotateWithHooks(firstTwo(arts), oldPairPasses, newPasses, bytes.NewReader(shiftedPatternBytes(512, 19)), kdf, &cryptoHooks{
+			seal: func(key, nonce, plaintext, aad []byte) ([]byte, error) {
+				sealCalls++
+				if sealCalls == 2 {
+					return nil, sentinel
+				}
+				return sealAESGCM(key, nonce, plaintext, aad)
+			},
+		})
+		if !errors.Is(err, ErrVerify) || !errors.Is(err, sentinel) {
+			t.Fatalf("share seal error: %v", err)
+		}
+		if sealCalls != 2 {
+			t.Fatalf("seal calls=%d, want 2", sealCalls)
+		}
+		checkClean(t, out)
+		capture.assertAllZero(t)
+	})
+
+	t.Run("pre-write open failure", func(t *testing.T) {
+		sentinel := errors.New("verification open failure")
+		openCalls := 0
+		capture, kdf := newCapturingKDF(fastKDF)
+		out, err := rotateWithHooks(firstTwo(arts), oldPairPasses, newPasses, bytes.NewReader(shiftedPatternBytes(512, 23)), kdf, &cryptoHooks{
+			open: func(key, nonce, ciphertext, aad []byte) ([]byte, error) {
+				openCalls++
+				return nil, sentinel
+			},
+		})
+		assertErrIs(t, err, ErrVerify)
+		if openCalls == 0 {
+			t.Fatal("pre-write verification did not call injected open")
+		}
+		checkClean(t, out)
+		capture.assertAllZero(t)
+	})
+
+	t.Run("new-build KDF failure", func(t *testing.T) {
+		sentinel := errors.New("new build kdf failure")
+		kdfCalls := 0
+		capture, kdf := newCapturingKDF(func(pass, salt []byte) ([]byte, error) {
+			kdfCalls++
+			if kdfCalls == 3 {
+				return nil, sentinel
+			}
+			return fastKDF(pass, salt)
+		})
+		out, err := rotateWithHooks(firstTwo(arts), oldPairPasses, newPasses, bytes.NewReader(shiftedPatternBytes(512, 29)), kdf, nil)
+		if !errors.Is(err, ErrIO) || !errors.Is(err, sentinel) {
+			t.Fatalf("new build kdf error: %v", err)
+		}
+		if capture.calls != 3 {
+			t.Fatalf("kdf calls=%d, want 3", capture.calls)
+		}
+		checkClean(t, out)
+		capture.assertAllZero(t)
+	})
+
+	t.Run("prompter seal failure cleans callback buffers", func(t *testing.T) {
+		sentinel := errors.New("prompter seal failure")
+		var raws [][]byte
+		capture, kdf := newCapturingKDF(fastKDF)
+		out, err := rotatePrompterWithHooks(firstTwo(arts), func(memberIndex, attempt int) ([]byte, error) {
+			raw := cloneBytes(oldPasses[memberIndex-1])
+			raws = append(raws, raw)
+			return raw, nil
+		}, func(memberIndex int) ([]byte, error) {
+			raw := cloneBytes(newPasses[memberIndex-1])
+			raws = append(raws, raw)
+			return raw, nil
+		}, bytes.NewReader(shiftedPatternBytes(512, 31)), kdf, &cryptoHooks{
+			seal: func(key, nonce, plaintext, aad []byte) ([]byte, error) { return nil, sentinel },
+		})
+		if !errors.Is(err, ErrVerify) || !errors.Is(err, sentinel) {
+			t.Fatalf("prompter seal error: %v", err)
+		}
+		checkClean(t, out)
+		capture.assertAllZero(t)
+		for _, raw := range raws {
+			assertAllZeroSlice(t, raw)
+		}
+	})
+}
+
 func TestSelfTestPairsAndErrors(t *testing.T) {
 	secret := []byte("selftest secret")
 	passes := [3][]byte{
