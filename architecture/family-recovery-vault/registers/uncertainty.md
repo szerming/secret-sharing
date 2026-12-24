@@ -1,0 +1,57 @@
+# Uncertainty Register
+
+One register for assumptions, risks, open questions, and revisit triggers. An
+assumption without an owner and a resolution method is a guess wearing a suit.
+
+## Register
+
+| ID | Type | Statement | Confidence | Impact | Resolution method | Ticket | Owner | Kill criterion | Due |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ASM-01 | assumption | No existing TypeScript-produced vault must be opened; fresh Go format is acceptable. | high | high | Repository inspection found only concept and questionnaire docs; confirm with owner before implementation freeze. | none | Project owner | Any real TS-produced vault must be opened | 2027-01-15 |
+| ASM-02 | assumption | Target recovery device has ≥512 MiB available and an interactive terminal. | medium | medium | Benchmark create/unlock on oldest member device during implementation spike; record minimum in README. | benchmark ticket | Maintainer | Target device cannot complete 128 MiB scrypt derivation within 30 s or OOMs | 2027-02-15 |
+| ASM-03 | assumption | Members can store and use high-entropy passphrases via password manager or generated phrase; CLI enforces only length and distinctness. | medium | high | Operations guidance; recovery drill; FMEA residual risk acceptance. | none | Vault owner | Repeated drills show passphrase loss or widespread weak phrases | 2027-02-15 |
+| ASM-04 | assumption | OS, terminal, and hardware are trusted not to record or exfiltrate keystrokes or process memory. | high | high | Document as non-goal; test only CLI-level hygiene; do not claim endpoint security. | none | Security reviewer | Requirement emerges for compromised-host protection | 2027-02-15 |
+| ASM-05 | assumption | A 14-Unicode-code-point minimum passphrase length is an accepted product policy baseline taken from questionnaire Q10, not an empirically derived entropy threshold. | medium | medium | Project owner and security reviewer sign off at spec review; record as policy in README/spec and revisit if guidance or drills show inadequacy. | none | Project owner | Security reviewer or project owner rejects 14 code points or adopts a sourced higher policy | 2027-01-15 |
+| ASM-06 | assumption | AI coding proficiency for the selected Go/x-crypto/JSON v2/terminal/publisher APIs is unmeasured; expected to be adequate because APIs are idiomatic and small. | low | low | First implementation sprint trial; record friction/issues; no decision relies on an AI benchmark. | implementation sprint | Maintainer | Repeated unsafe misuse or rework >2 days on a selected API | 2027-02-15 |
+| Q-001 | question | Are 1 MiB max secret and 512-byte max raw/NFC passphrase acceptable limits for v1? | — | low | Project owner sign-off on implementation spec. | none | Project owner | Rejection of either limit | 2027-01-15 |
+| Q-002 | question | Which license will the project's own code use (third-party x/* are BSD-3-Clause; in-tree Shamir has no third-party licence)? | — | medium | Project owner selects a distribution license and adds LICENSE/notice before public distribution; does not affect private local use. | none | Project owner | Distribution blocked by missing project license | 2027-01-15 |
+| Q-003 | question | Has the intended public redistribution mode (source and/or binary) been checked against BSD-3-Clause notice/source obligations and project licence? | — | medium | Project owner records distribution model, notices/source archive and legal/compliance check before any public release; private family use does not require it. | none | Project owner | Public distribution blocked until recorded | 2027-01-15 |
+| Q-004 | question | Will the in-tree Shamir implementation and review be documented as spec-derived (not copied from Vault/MPL/BUSL source) with an access/provenance record before release? | — | high | Implement from spec §4.4/KATs; reviewer records provenance/access review and confirms no vendored source lines; include in archival bundle. | Shamir implementation gate | Maintainer | Any copied/licence-contaminated code or missing provenance record | 2027-01-15 |
+| ASM-07 | assumption | `go.sum`, SBOM and actual module graph generated at implementation kickoff will match the pinned go.mod metadata in EVD-24–EVD-26 (x/crypto v0.62.0, x/text v0.45.0, x/term v0.49.0, x/sys v0.51.0; selected packages import no tooling modules). | medium | medium | Run `go mod tidy`, `go mod graph`, `go mod verify`, `go version -m`, license inventory; record in repo before implementation release; include in archival bundle. | implementation kickoff | Maintainer | Any unapproved/unlisted module, licence, or missing checksum | 2027-01-15 |
+| ASM-08 | assumption | x/crypto, x/text, x/term remain maintained alongside supported Go releases; package docs give no independent EOL calendar. | medium | medium | Monthly Go release/security advisory and module changelog check; upgrade/rebuild plan; evidence review at REV-2/REV-3. | monthly ops | Maintainer | Upstream abandonment, no security patch, or incompatibility with pinned Go | 2027-02-15 |
+| RSK-01 | risk | Weak or human-chosen passphrases remain guessable offline once two artifacts are stolen. | — | high | Enforce 14 code points, distinctness, scrypt 128 MiB, guidance; residual accepted and stated in FMEA. Observable leading indicators (no passphrase content recorded): semiannual drill first-attempt unlock failure/retry count and facilitator interventions; password-manager guidance acknowledgment (yes/no); threshold >1 failed attempt or any intervention triggers re-brief. Owner Project owner, review semiannual (03-stack §5.3). | none | Security reviewer | Any passphrase shorter than policy or repeated across members | 2027-02-15 |
+| RSK-02 | risk | 128 MiB scrypt working set may be slow or fail on very old family devices. | — | medium | Measure on oldest target; fixed suite cannot weaken per artifact; if unacceptable, create new vault format version with tuned OWASP-equivalent profile. | benchmark ticket | Maintainer | >30 s create or OOM on target device | 2027-02-15 |
+| RSK-03 | risk | Rotation is mistaken for revocation; old artifacts remain usable. | — | medium | Advisory on unlock/rotate, docs, selftest; operations SOP; explicit ADR. Leading indicator: quarterly audit of release/support docs and CLI advisory presence; threshold 0 missing/contradictory statements; owner Project owner. | none | Project owner | Any support material implying revocation | 2027-02-15 |
+| RSK-04 | risk | In-tree Shamir implementation has a field-arithmetic, x-binding, or constant-time defect not caught by self-consistent Go round-trip tests. | — | high | Independent non-Go KATs in `docs/test-vectors.md`, 1,000-vector differential tests, fuzz, malformed/duplicate/zero-x tests, security sign-off on constant-time arithmetic; any change requires regression review; archive vectors with source. | none | Security reviewer | KAT/differential/security review failure | 2027-06-30 |
+| ASM-09 | assumption | TCO range (130–424 person-hours over 3 years; USD 0–150 media; opportunity cost at assumed USD 25–100/h) is a planning estimate to verify after first implementation sprint and drill. | low | medium | Review actual hours after benchmark/drill; update §5.2 and resourcing. | first sprint/drill | Project owner | Actual effort >2× high estimate or drill/support budget unavailable | 2027-02-15 |
+| RSK-05 | risk | Concurrent rotations produce sibling generation+1 sets that cannot be mixed; crash can leave a partial new set that still unlocks with two files and has no cryptographic completeness marker. | — | medium | Document no concurrent rotate; strict payload matching rejects mixing; publish no-clobber; selftest with all 3 paths is the content check; runbook §13 item 12; record 3/3 selftest before distribution. Leading indicator: any rotation without recorded 3/3 selftest completion or any synthetic partial-set/fork drill failure; threshold 1; owner Maintainer, per-rotation + semiannual drill. | none | Maintainer | Operator reports mixed-set confusion or missing 3/3 confirmation | 2027-02-15 |
+| RSK-06 | risk | Single maintainer/custodian loses capacity or knowledge; family cannot rebuild/advance the tool or restore backups. | — | high | Archival exit bundle (spec, vectors, source, SBOM, build steps, checksums, notices) held with custodians; annual succession review; frozen vectors + Python reference enable independent rebuild; TCO includes handover hours. | annual ops | Project owner | No successor identified at annual review or archive verification fails | 2027-06-30 |
+
+## Revisit triggers
+
+A decision without a revisit trigger is treated as permanent. Write the condition
+that would reopen it.
+
+| ID | Decision | Trigger | Owner | Review date |
+| --- | --- | --- | --- | --- |
+| REV-1 | AD-001 | A real TS-produced vault must be opened or an existing deployment depends on its wire format | Project owner | 2027-06-30 |
+| REV-2 | AD-003 | OWASP scrypt minimum changes, Go `x/crypto` deprecates scrypt, or target device fails latency target | Security reviewer | 2027-06-30 |
+| REV-3 | AD-005 | In-tree Shamir fails independent KAT/differential/security review, a vetted permissively licensed small-module alternative appears, or v1 share encoding must change | Maintainer | 2027-06-30 |
+| REV-4 | AD-002 | Requirements add compromised-endpoint protection, online quorum, or OS keystore integration | Project owner | 2027-06-30 |
+| REV-5 | AD-004 | A non-JSON format or streaming secret >1 MiB is required, or a strict JSON parser defect affects duplicate/unknown field handling | Security reviewer | 2027-06-30 |
+| REV-6 | AD-006 | Passphrase policy/guidance changes (minimum 14 policy, 512-byte caps, NFC table/control-character rule, terminal behavior, or drill failure) | Project owner | 2027-06-30 |
+| REV-7 | AD-007 | Target filesystem lacks atomic no-clobber hardlink publish, or platform terminal/file-permission behavior changes | Maintainer | 2027-06-30 |
+| REV-8 | AD-008 | CLI interface changes, or a strict no-replace native primitive replaces hardlink publication | Maintainer | 2027-06-30 |
+
+## Rules
+
+- `ASM` is a belief; `RSK` is a threat; `Q` is a missing answer. Do not blur them.
+- Every `ASM` has a resolution method and an owner, even if the method is
+  "accept and monitor".
+- A `Q` that blocks a Type 1 decision prevents `READY`. `Q-001` is a non-blocking
+  limit confirmation; the chosen limit is recorded as a spec default and can be
+  reopened if rejected.
+- A `REV` names the decision it reopens and the condition, not a vague promise to
+  "revisit the architecture".
+- Retire items; do not delete them. Move a retired assumption to the bottom with
+  its evidence and date.
