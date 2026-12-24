@@ -1435,3 +1435,94 @@ PATH="/usr/local/go/bin:/tmp/opencode/gobin:$PATH" scripts/verify-supply-chain.s
 - Workflow YAML is syntax-validated with Python YAML and statically tested by
   `internal/releasecheck`; GitHub-side expression/runner behavior remains
   unobserved until an authorized hosted run.
+
+---
+
+# Root README — Ticket #10
+
+**Date:** 2026-12-24. **Host:** Linux `amd64`, Go `1.27.5`, `CGO_ENABLED=0`.
+This section records the ticket #10 root `README.md` addition and the
+verification commands actually run. No production code, tests, scripts,
+manifests, or frozen archival-bundle contents were changed.
+
+## Scope implemented
+
+- Added root `README.md` with the four requested sections:
+  - **Overview:** family recovery vault purpose, 2-of-3 in-person recovery,
+    separate member artifacts + passphrases, exact opaque secret bytes
+    1 byte–1 MiB, no server/network/daemon/config/state, and honest current
+    status (v1 format frozen; public distribution GATED — NOT APPROVED per
+    `docs/release-gate/2026-12-24.md`, with open blockers listed).
+  - **Technical details:** package/architecture separation; strict v1 JSON
+    artifact schema/field bounds (2 MiB cap, canonical base64url, no
+    unknown/duplicate/null/trailing fields); exact AES-256-GCM construction
+    with fresh 32-byte DEK and exact payload/share AAD
+    (`family-vault:v1:payload\x00`/`family-vault:v1:share\x00` || vault ID ||
+    `uint64_be(generation)` [|| member index]); in-tree fixed-x `x=1,2,3`
+    GF(256) modulus `0x11B` Shamir 2-of-3 with 33-byte shares and
+    constant-time/branch-free arithmetic + provenance (AD-005/reviews); fixed
+    scrypt `N=2^17, r=8, p=1, keyLen=32`, fresh 16-byte salts, sequential
+    derivations; fresh 12-byte nonces; fail-closed `crypto/rand`; NFC
+    normalization, Unicode control rejection, 14-code-point creation minimum,
+    512-byte raw/NFC caps, distinctness/rotation-reuse rules; authenticate
+    shares before combine, generic post-prompt authentication error vs specific
+    pre-prompt structural errors; best-effort zeroization/ownership boundaries
+    and accepted non-guarantees/non-goals; mandatory three-pair pre-write
+    verification; 0600 exclusive temp + no-clobber hardlink publication and
+    identity/bytes-checked rollback; independent KATs, Python reference,
+    1,000-vector differential, fuzz targets, benchmark/review links.
+  - **User Guide:** source build (`Go 1.27.5`, `CGO_ENABLED=0`) and supported
+    targets; exact `create`/`unlock`/`rotate`/`selftest`/`version`/`help`
+    flags/examples; hidden controlling-TTY prompts; stdout/stderr behavior,
+    exact bytes/no newline, TTY refusal + `--allow-terminal-output`; exit codes
+    0/1/2; advisory; output path/no-overwrite rules; Unix 0600 vs Windows ACL
+    and hardlink/filesystem caveats; rotation-is-not-revocation and loss
+    warnings; pointer to `docs/operations.md` for the full SOP/residuals.
+  - **Developers:** repo layout (`cmd/`, `internal/`, `vault/`, `tools/`,
+    `testdata/`, `docs/`, `scripts/`, `release/`, workflows); build/test/fuzz/
+    platform/interop/drill/release/supply-chain/archival commands; pinned
+    toolchain/modules/licence; verification-document links; honest local
+    Linux-only execution status vs CI/manual/non-Linux/scripted-drill/public
+    distribution gates.
+- All relative Markdown links in `README.md` were checked for target
+  existence (51 links, 0 missing).
+- Deliberately did **not** add a `README.md` assertion to
+  `internal/releasecheck` or include the root README in the frozen archival
+  exit bundle: `internal/` is part of the frozen bundle source snapshot and
+  the bundle already has its own separately generated `README.md`; touching
+  either would require rebuilding/re-verifying frozen bundle hashes for no
+  ticket requirement. The root README is repository documentation only.
+- `docs/implementation-notes.md` (this section) is not a member of the frozen
+  archival exit bundle, so the bundle remains unchanged.
+
+## Verification commands and results (Linux host, ticket #10)
+
+```sh
+export PATH=/usr/local/go/bin:$PATH
+
+go vet ./...
+# clean (no output)
+
+CGO_ENABLED=0 go test ./... -count=1 -timeout 480s
+# ok familyvault/cmd/familyvault 43.354s
+# ?  familyvault/cmd/familyvault-bench [no test files]
+# ?  familyvault/cmd/familyvault-interop [no test files]
+# ok familyvault/internal/interop 6.923s
+# ok familyvault/internal/releasecheck 0.454s
+# ok familyvault/internal/storage 0.720s
+# ok familyvault/internal/termui 0.010s
+# ok familyvault/vault 15.771s
+
+python3 <relative-link extraction from README.md>
+# links: 51, missing: []
+```
+
+## Unresolved / unchanged
+
+- No issue closed, no commit made, no frozen archival bundle rebuild
+  (`release/familyvault-v1-archival-exit-bundle.tar.gz` unchanged), no code or
+  test changes, and no new verification claims beyond the commands above.
+- Existing release-gate blockers (Q-003 public distribution, non-Linux
+  runtime/CI/manual evidence, human non-technical drill, ASM-02 physical
+  oldest device, OS OOM-kill drill, scheduled cadences) remain open as recorded
+  in `docs/release-gate/2026-12-24.md`; README states these honestly.
