@@ -238,7 +238,8 @@ Jobs run in dependency order: `preflight → verify → build → release`.
    `scripts/verify-supply-chain.sh` with pinned `govulncheck@v1.11.0`
    (module tidy/diff, licence/notices/SBOM/releasecheck gate, network-import
    check, and vulnerability scan). Any failure stops the workflow before build.
-3. **`build`** needs `verify` and runs `scripts/build-release.sh --reproduce`
+3. **`build`** needs `preflight` and `verify` (so the validated tag output is
+   available for release notes) and runs `scripts/build-release.sh --reproduce`
    (pinned Go `1.27.5`, `CGO_ENABLED=0`, `-trimpath -buildvcs=false`, three
    targets, committed `release/SHA256SUMS` verification, and byte-for-byte
    reproduction). It then stages assets, generates the release notes, and

@@ -95,7 +95,7 @@ jobs:
 
   build:
     name: Build reproducible release artifacts
-    needs: verify
+    needs: [preflight, verify]
     runs-on: ubuntu-latest
     permissions:
       contents: read

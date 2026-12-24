@@ -1330,7 +1330,8 @@ hosted workflow dispatched, no tag or GitHub Release created):
 - `.github/workflows/release.yml`: manual-only `workflow_dispatch` workflow
   with `tag` input; top-level `contents: read`, final `release` job
   `contents: write`. Job chain `preflight → verify → build → release`
-  (`build` needs `verify`; tests pass before artifacts are generated).
+  (`build` needs `[preflight, verify]` so it has the validated tag output and
+  tests pass before artifacts are generated).
   - `preflight` rejects non-`refs/heads/main` dispatch, invalid SemVer, and
     existing local/remote tag (`git check-ref-format`, `git ls-remote`).
   - `verify` runs `go mod verify`, `go vet ./...`,
@@ -1394,7 +1395,7 @@ bash -n scripts/*.sh
 # Python YAML parse of .github/workflows/release.yml (BaseLoader)
 # top keys: name, on, permissions, concurrency, jobs; on: workflow_dispatch;
 # jobs: preflight(read) -> verify(read, needs preflight) ->
-# build(read, needs verify) -> release(write, needs [preflight, verify, build])
+# build(read, needs [preflight, verify]) -> release(write, needs [preflight, verify, build])
 
 scripts/check-platforms.sh --no-tests
 # CHECK_PLATFORMS_OK: native tests skipped; all three targets built and

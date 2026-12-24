@@ -81,8 +81,8 @@ func TestReleaseWorkflowManualTestGateAndPublish(t *testing.T) {
 		t.Error("verify job must depend on preflight")
 	}
 	buildBlock := wf[buildIdx:releaseIdx]
-	if !strings.Contains(buildBlock, "needs: verify") {
-		t.Error("build job must depend on successful verify job (tests before artifacts)")
+	if !strings.Contains(buildBlock, "needs: [preflight, verify]") {
+		t.Error("build job must directly need preflight and verify (preflight output tag is used to generate release notes)")
 	}
 	releaseBlock := wf[releaseIdx:]
 	if !strings.Contains(releaseBlock, "needs: [preflight, verify, build]") {
