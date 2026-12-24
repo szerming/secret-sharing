@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 
 	"familyvault/vault"
@@ -57,20 +56,10 @@ func TestReadSecretFileRejects(t *testing.T) {
 		t.Fatal("directory accepted as secret")
 	}
 
-	fifo := filepath.Join(dir, "fifo")
-	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ReadSecret(fifo, nil); err == nil {
-		t.Fatal("FIFO accepted as secret")
-	}
-
 	target := filepath.Join(dir, "target")
 	writeTestFile(t, target, []byte("via-symlink"))
 	link := filepath.Join(dir, "link")
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
+	createSymlinkOrSkip(t, target, link)
 	got, err := ReadSecret(link, nil)
 	if err != nil || string(got) != "via-symlink" {
 		t.Fatalf("symlink to regular secret: got %q err=%v", got, err)
@@ -165,17 +154,8 @@ func TestReadArtifact(t *testing.T) {
 	if _, err := ReadArtifact(dir); err == nil {
 		t.Fatal("directory accepted as artifact")
 	}
-	fifo := filepath.Join(dir, "fifo")
-	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := ReadArtifact(fifo); err == nil {
-		t.Fatal("FIFO accepted as artifact")
-	}
 	link := filepath.Join(dir, "link")
-	if err := os.Symlink(path, link); err != nil {
-		t.Fatal(err)
-	}
+	createSymlinkOrSkip(t, path, link)
 	got, err = ReadArtifact(link)
 	if err != nil || !bytes.Equal(got, want) {
 		t.Fatalf("artifact symlink read: got %q err=%v", got, err)

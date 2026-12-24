@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync"
-	"syscall"
 	"testing"
 
 	"familyvault/vault"
@@ -63,9 +62,7 @@ func TestCheckOutputPathsValidAndInvalid(t *testing.T) {
 		t.Fatal(err)
 	}
 	linkDir := filepath.Join(dir, "linkdir")
-	if err := os.Symlink(realDir, linkDir); err != nil {
-		t.Fatal(err)
-	}
+	createSymlinkOrSkip(t, realDir, linkDir)
 	alias := [3]string{filepath.Join(realDir, "a"), filepath.Join(linkDir, "a"), filepath.Join(dir, "b")}
 	if err := CheckOutputPaths(alias); !errors.Is(err, ErrDuplicateOutput) {
 		t.Fatalf("symlinked parent alias: got %v", err)
@@ -84,9 +81,7 @@ func TestCheckOutputPathsValidAndInvalid(t *testing.T) {
 		t.Fatal("existing dir accepted")
 	}
 	dangling := filepath.Join(dir, "dangling")
-	if err := os.Symlink(filepath.Join(dir, "no-target"), dangling); err != nil {
-		t.Fatal(err)
-	}
+	createSymlinkOrSkip(t, filepath.Join(dir, "no-target"), dangling)
 	if err := CheckOutputPaths([3]string{dangling, paths[1], paths[2]}); err == nil {
 		t.Fatal("dangling symlink accepted")
 	}
@@ -118,9 +113,7 @@ func TestPublishSuccessModeBytesNoTemps(t *testing.T) {
 		if err != nil {
 			t.Fatalf("stat output %d: %v", i, err)
 		}
-		if info.Mode().Perm() != 0o600 {
-			t.Fatalf("output %d mode = %o, want 600", i, info.Mode().Perm())
-		}
+		assertOwnerOnlyMode(t, info)
 		got, err := os.ReadFile(p)
 		if err != nil {
 			t.Fatal(err)
@@ -166,14 +159,8 @@ func TestPublishRefusesExistingAndPreservesOld(t *testing.T) {
 }
 
 func TestPublishReadOnlyDirFails(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root ignores directory mode")
-	}
 	dir := t.TempDir()
-	if err := os.Chmod(dir, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chmod(dir, 0o700)
+	requireReadOnlyDirMode(t, dir)
 	paths := threePaths(dir)
 	if err := Publish(paths, testArtifacts); err == nil {
 		t.Fatal("Publish succeeded in read-only directory")
@@ -191,7 +178,7 @@ func TestPublishShortWriteAndDiskFull(t *testing.T) {
 			return len(p) / 2, nil
 		},
 		"enospc": func(f *os.File, p []byte) (int, error) {
-			return 0, syscall.ENOSPC
+			return 0, errors.New("no space left on device")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -472,14 +459,14 @@ func TestPublishNoMutationOfCallerArtifacts(t *testing.T) {
 func TestPublishTempExclusiveMode(t *testing.T) {
 	dir := t.TempDir()
 	paths := threePaths(dir)
-	var modes []os.FileMode
+	var modes []os.FileInfo
 	hooks := &publishHooks{
 		afterLink: func(index int, tempPath, finalPath string) {
 			info, err := os.Stat(tempPath)
 			if err != nil {
 				t.Fatal(err)
 			}
-			modes = append(modes, info.Mode().Perm())
+			modes = append(modes, info)
 			got, err := os.ReadFile(tempPath)
 			if err != nil {
 				t.Fatal(err)
@@ -492,11 +479,51 @@ func TestPublishTempExclusiveMode(t *testing.T) {
 	if err := publishWith(paths, testArtifacts, hooks); err != nil {
 		t.Fatal(err)
 	}
-	for i, m := range modes {
-		if m != 0o600 {
-			t.Fatalf("temp %d mode = %o, want 600", i, m)
+	for i, info := range modes {
+		t.Run(fmt.Sprintf("temp-%d", i), func(t *testing.T) {
+			assertOwnerOnlyMode(t, info)
+		})
+	}
+}
+
+func TestPublishFinalIsHardlinkToTemp(t *testing.T) {
+	dir := t.TempDir()
+	paths := threePaths(dir)
+	var links int
+	hooks := &publishHooks{
+		afterLink: func(index int, tempPath, finalPath string) {
+			tempInfo, err := os.Stat(tempPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			finalInfo, err := os.Stat(finalPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !os.SameFile(tempInfo, finalInfo) {
+				t.Fatalf("final %d is not the same file identity as its temp (hardlink publication)", index+1)
+			}
+			links++
+		},
+	}
+	if err := publishWith(paths, testArtifacts, hooks); err != nil {
+		t.Fatal(err)
+	}
+	if links != 3 {
+		t.Fatalf("afterLink calls = %d, want 3", links)
+	}
+	for i, p := range paths {
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertOwnerOnlyMode(t, info)
+		got, err := os.ReadFile(p)
+		if err != nil || !bytes.Equal(got, testArtifacts[i]) {
+			t.Fatalf("final %d bytes mismatch: %v", i+1, err)
 		}
 	}
+	assertNoTemps(t, dir)
 }
 
 func TestPublishRefusesSymlinkOutputs(t *testing.T) {
@@ -505,9 +532,7 @@ func TestPublishRefusesSymlinkOutputs(t *testing.T) {
 			target := filepath.Join(dir, "target")
 			want := []byte("target-must-survive")
 			writeTestFile(t, target, want)
-			if err := os.Symlink(target, path); err != nil {
-				t.Fatal(err)
-			}
+			createSymlinkOrSkip(t, target, path)
 			return want
 		},
 		"symlink to dir": func(t *testing.T, dir, path string) []byte {
@@ -515,15 +540,11 @@ func TestPublishRefusesSymlinkOutputs(t *testing.T) {
 			if err := os.Mkdir(target, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.Symlink(target, path); err != nil {
-				t.Fatal(err)
-			}
+			createSymlinkOrSkip(t, target, path)
 			return nil
 		},
 		"dangling symlink": func(t *testing.T, dir, path string) []byte {
-			if err := os.Symlink(filepath.Join(dir, "no-target"), path); err != nil {
-				t.Fatal(err)
-			}
+			createSymlinkOrSkip(t, filepath.Join(dir, "no-target"), path)
 			return nil
 		},
 	} {
@@ -560,9 +581,7 @@ func TestPublishSymlinkedParentAliasRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	linkDir := filepath.Join(dir, "link")
-	if err := os.Symlink(realDir, linkDir); err != nil {
-		t.Fatal(err)
-	}
+	createSymlinkOrSkip(t, realDir, linkDir)
 	paths := [3]string{
 		filepath.Join(realDir, "same.json"),
 		filepath.Join(linkDir, "same.json"),
@@ -578,7 +597,7 @@ func TestPublishHardlinkUnsupportedFailsClosed(t *testing.T) {
 	dir := t.TempDir()
 	paths := threePaths(dir)
 	err := publishWith(paths, testArtifacts, &publishHooks{
-		link: func(oldname, newname string) error { return syscall.EOPNOTSUPP },
+		link: func(oldname, newname string) error { return errors.New("operation not supported") },
 	})
 	if err == nil {
 		t.Fatal("Publish succeeded without hardlink support")
@@ -660,13 +679,13 @@ func TestPublishKillPointHelper(t *testing.T) {
 	hooks := &publishHooks{
 		link: func(oldname, newname string) error {
 			if mode == "before-link-0" {
-				_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+				crashTestProcess()
 			}
 			return os.Link(oldname, newname)
 		},
 		afterLink: func(index int, tempPath, finalPath string) {
 			if mode == fmt.Sprintf("after-link-%d", index) {
-				_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+				crashTestProcess()
 			}
 		},
 	}
@@ -719,10 +738,7 @@ func TestPublishKillPointsLeaveConsistentState(t *testing.T) {
 			if err == nil {
 				t.Fatalf("helper exited successfully: %s", out)
 			}
-			ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus)
-			if !ok || !ws.Signaled() || ws.Signal() != syscall.SIGKILL {
-				t.Fatalf("helper not killed by SIGKILL: err=%v state=%v out=%s", err, cmd.ProcessState, out)
-			}
+			assertCrashTerminated(t, cmd, err)
 			finalCount := 0
 			for i, p := range paths {
 				info, statErr := os.Lstat(p)
@@ -733,9 +749,7 @@ func TestPublishKillPointsLeaveConsistentState(t *testing.T) {
 					t.Fatalf("stat final %d: %v", i+1, statErr)
 				}
 				finalCount++
-				if info.Mode().Perm() != 0o600 {
-					t.Fatalf("final %d mode = %o, want 600", i+1, info.Mode().Perm())
-				}
+				assertOwnerOnlyMode(t, info)
 				got, readErr := os.ReadFile(p)
 				if readErr != nil || !bytes.Equal(got, frozen[i]) {
 					t.Fatalf("final %d bytes mismatch: %v", i+1, readErr)
@@ -768,9 +782,7 @@ func TestPublishKillPointsLeaveConsistentState(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if info.Mode().Perm() != 0o600 {
-						t.Fatalf("leftover temp mode = %o, want 600", info.Mode().Perm())
-					}
+					assertOwnerOnlyMode(t, info)
 				}
 			}
 			if leftovers != 3 {

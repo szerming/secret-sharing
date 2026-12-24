@@ -9,8 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
-
-	"golang.org/x/term"
+	"sync"
 )
 
 // maxCapturedPromptBytes is the largest raw input buffer returned by Prompt.
@@ -37,56 +36,20 @@ type TTY struct {
 	out    *os.File
 	same   bool
 	closed bool
-	// read is an optional per-instance test seam for read-failure injection.
-	// Production Open leaves it nil and reads from the terminal file directly;
-	// there is no package-level mutable state.
-	read func([]byte) (int, error)
+
+	// Optional per-instance test seams. Production Open leaves all of these nil
+	// and uses the platform implementation; there is no package-level mutable
+	// state.
+	read     func([]byte) (int, error)   // Unix raw-byte reader seam
+	readWide func([]uint16) (int, error) // Windows UTF-16 console reader seam
+	readLine func() ([]byte, error)      // portable line reader seam
+	makeRaw  func(int) (ttyState, error) // raw-mode entry seam
+	restore  func(int, ttyState) error   // raw-mode restore seam
 }
 
 func clearBytes(b []byte) {
 	for i := range b {
 		b[i] = 0
-	}
-}
-
-func (t *TTY) readByte(p []byte) (int, error) {
-	if t.read != nil {
-		return t.read(p)
-	}
-	return t.in.Read(p)
-}
-
-// readRawLine reads bytes directly from the raw-mode terminal until CR or LF.
-// It deliberately does not use term.ReadPassword because x/term's Unix
-// implementation re-enables canonical mode and its line reader strips 0x08
-// bytes and ignores CR, which can silently alter control characters. Here
-// every non-terminator byte (including NUL, tab, backspace, DEL, and C1 bytes)
-// is preserved for core passphrase policy validation. The line buffer is
-// bounded to maxCapturedPromptBytes; input is never silently truncated to the
-// 512-byte policy cap.
-func (t *TTY) readRawLine() ([]byte, error) {
-	line := make([]byte, 0, 64)
-	var b [1]byte
-	for {
-		n, err := t.readByte(b[:])
-		if n > 0 {
-			c := b[0]
-			if c == '\n' || c == '\r' {
-				return line, nil
-			}
-			if len(line) < maxCapturedPromptBytes {
-				line = append(line, c)
-			}
-			continue
-		}
-		if err != nil {
-			clearBytes(line)
-			return nil, err
-		}
-		// A terminal read returning (0, nil) forever would spin unboundedly;
-		// fail closed instead of hanging or falling back to stdin.
-		clearBytes(line)
-		return nil, io.ErrNoProgress
 	}
 }
 
@@ -99,23 +62,34 @@ func (t *TTY) Prompt(prompt string) (line []byte, retErr error) {
 		return nil, errors.New("controlling terminal is closed or unavailable")
 	}
 	fd := int(t.in.Fd())
+	makeRaw := t.makeRaw
+	if makeRaw == nil {
+		makeRaw = makeRawState
+	}
+	restoreFn := t.restore
+	if restoreFn == nil {
+		restoreFn = restoreState
+	}
 	// Disable echo before writing the prompt so input cannot be echoed in the
 	// interval between the prompt appearing and hidden read taking effect.
-	// MakeRaw returns the original state, which is restored on every return.
-	state, err := term.MakeRaw(fd)
+	// makeRaw returns the original state, which is restored on every return.
+	state, err := makeRaw(fd)
 	if err != nil {
 		return nil, fmt.Errorf("controlling terminal unavailable: %w", err)
 	}
+	var restoreMu sync.Mutex
 	restored := false
-	restore := func() error {
+	restoreOnce := func() error {
+		restoreMu.Lock()
+		defer restoreMu.Unlock()
 		if restored {
 			return nil
 		}
 		restored = true
-		return term.Restore(fd, state)
+		return restoreFn(fd, state)
 	}
 	defer func() {
-		if rerr := restore(); rerr != nil {
+		if rerr := restoreOnce(); rerr != nil {
 			if line != nil {
 				clearBytes(line)
 				line = nil
@@ -141,13 +115,17 @@ func (t *TTY) Prompt(prompt string) (line []byte, retErr error) {
 	go func() {
 		select {
 		case <-sigCh:
-			_ = term.Restore(fd, state)
+			_ = restoreOnce()
 			_, _ = io.WriteString(t.out, "\n")
 			os.Exit(130)
 		case <-sigDone:
 		}
 	}()
-	line, err = t.readRawLine()
+	if t.readLine != nil {
+		line, err = t.readLine()
+	} else {
+		line, err = t.readRawLine()
+	}
 	if err != nil {
 		if line != nil {
 			clearBytes(line)
@@ -156,8 +134,9 @@ func (t *TTY) Prompt(prompt string) (line []byte, retErr error) {
 		return nil, fmt.Errorf("read passphrase from controlling terminal: %w", err)
 	}
 	// Restore the original terminal state before emitting the cosmetic newline
-	// so output processing (for example ONLCR) is back to its normal settings.
-	if rerr := restore(); rerr != nil {
+	// so output processing (for example ONLCR on Unix) is back to its normal
+	// settings.
+	if rerr := restoreOnce(); rerr != nil {
 		clearBytes(line)
 		return nil, fmt.Errorf("restore terminal state: %w", rerr)
 	}

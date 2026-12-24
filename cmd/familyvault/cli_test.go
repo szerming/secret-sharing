@@ -202,9 +202,7 @@ func TestCreateOutputPrecheckBeforePrompt(t *testing.T) {
 	target := filepath.Join(dir, "target")
 	writeFile(t, target, "keep-target")
 	link := filepath.Join(dir, "link")
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
+	createSymlinkOrSkip(t, target, link)
 	called = false
 	code, out, errOut = runInProcess(t, []string{"create", "--secret", secret, "--out", link, "--out", o2, "--out", o3}, noPromptOpener(&called), false)
 	if code != 1 || called || out != "" || !strings.Contains(errOut, "already exists") {
@@ -214,9 +212,7 @@ func TestCreateOutputPrecheckBeforePrompt(t *testing.T) {
 		t.Fatalf("symlink target changed: %q err=%v", got, err)
 	}
 	dangling := filepath.Join(dir, "dangling")
-	if err := os.Symlink(filepath.Join(dir, "no-target"), dangling); err != nil {
-		t.Fatal(err)
-	}
+	createSymlinkOrSkip(t, filepath.Join(dir, "no-target"), dangling)
 	called = false
 	code, out, errOut = runInProcess(t, []string{"create", "--secret", secret, "--out", o1, "--out", dangling, "--out", o3}, noPromptOpener(&called), false)
 	if code != 1 || called || out != "" || !strings.Contains(errOut, "already exists") {
@@ -825,16 +821,10 @@ func TestSelfTestReportingAndPromptOrder(t *testing.T) {
 }
 
 func TestRotatePublishFailureLeavesNoFilesOldUntouched(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root ignores directory mode")
-	}
 	oldPaths, oldBytes := writeTestArtifacts(t)
 	dir := t.TempDir()
+	requireReadOnlyDirMode(t, dir)
 	outputs := threePathsFor(dir)
-	if err := os.Chmod(dir, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chmod(dir, 0o700)
 	newPass := []string{
 		"fresh correct horse battery one",
 		"fresh correct horse battery two",
@@ -928,7 +918,6 @@ func TestGenericAuthConstantMatchesCore(t *testing.T) {
 		t.Fatal("unexpected generic auth text")
 	}
 }
-
 
 // capturingWriter aliases the slice passed to Write so tests can assert the
 // CLI clears owned secret buffers after returning, while also recording a copy
@@ -1266,7 +1255,6 @@ func TestCLIPromptNewPassphrasesOwnershipTransfer(t *testing.T) {
 	}
 	fp.assertReturnedCleared(t)
 }
-
 
 func TestCLIUnlockSwappedWrappedSharesGenericAuthZeroStdout(t *testing.T) {
 	const w1 = "FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw"

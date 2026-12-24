@@ -733,3 +733,194 @@ actual OS OOM-kill-drill limitations recorded in `docs/benchmarks.md`,
 - Manual recovery/backup-restore/partial-fork drills, Windows/macOS runtime
   PTY/benchmark, release packaging/notices/SBOM/govulncheck remain tickets
   #6–#10 as recorded in `docs/operations.md`.
+
+---
+
+# Cross-Platform Build, Terminal Adapters, and Interoperability — Ticket #6
+
+This section records the ticket #6 implementation, tests, scripts, CI matrix,
+interoperability fixtures/results, documentation, and honest unrun items. The
+local verification host is Linux `amd64` (Go 1.27.5, `CGO_ENABLED=0`).
+macOS/Windows binaries and test packages were cross-compiled and compile-checked
+here; their runtime tests are wired into `.github/workflows/ci.yml` and were
+**not executed on this Linux host**. No macOS/Windows runtime result or artifact
+is claimed as locally run.
+
+## Scope implemented
+
+- **Reproducible platform build/test check** (`scripts/check-platforms.sh`):
+  verifies `go.mod` is pinned to `go 1.27.5`, runs `go mod verify`, native `go
+  vet ./...`, per-target `go vet ./...` for all three targets, builds
+  `cmd/familyvault`, `cmd/familyvault-interop`, and `cmd/familyvault-bench`
+  for `linux/amd64`, `darwin/arm64`, and `windows/amd64` with `CGO_ENABLED=0`,
+  compiles every test package with `go test -c` for all three targets, and by
+  default runs `CGO_ENABLED=0 go test ./... -count=1 -timeout 480s`.
+- **No new dependencies:** `go.mod`/`go.sum` unchanged and pinned
+  (`x/crypto v0.62.0`, `x/term v0.49.0`, `x/text v0.45.0`, indirect
+  `x/sys v0.51.0`); Windows console mode uses stdlib `syscall` + kernel32
+  lazy lookup, no x/sys direct import.
+- **Terminal adapters** (`internal/termui`):
+  - shared `Prompt` now uses platform `ttyState`/raw-mode enter/restore and
+    platform read methods, with a mutex-guarded once-only restore on success,
+    errors, restore failure, panic, and signal handler paths; no package-level
+    mutable state; no stdin fallback.
+  - Unix raw byte reader moved to `prompt_unix.go`; Windows adapter
+    (`prompt_windows.go`) opens `CONIN$/CONOUT$`, saves original console input
+    mode with `GetConsoleMode`, clears `ECHO|LINE|PROCESSED|VIRTUAL_TERMINAL_INPUT`
+    and restores via `SetConsoleMode`, reads UTF-16 code units with
+    `ReadConsoleW` one at a time, decodes surrogate pairs, encodes UTF-8, stops
+    at CR/LF, preserves control characters for core rejection, enforces the
+    513-byte capture bound (overlong returned as 513, never truncated to 512),
+    and fails closed on unpaired surrogates/read errors/EOF/no-progress.
+  - `prompt_other.go` fails closed on other platforms.
+  - portable test seams (`readLine`, raw/restore hooks, Unix byte read, Windows
+    UTF-16 read) are per-instance only and nil in production.
+- **Terminal tests**:
+  - portable `internal/termui/prompt_portable_test.go` (raw-state error, read
+    error clearing, restore failure clearing line, panic restore, closed/nil
+    TTY, 0/1/512/513 boundaries).
+  - Unix PTY tests `prompt_unix_pty_test.go` build for `linux || darwin`;
+    platform PTY helpers split into `prompt_pty_linux_test.go` and
+    `prompt_pty_darwin_test.go` (macOS uses `TIOCPTYGRANT/TIOCPTYUNLK/TIOCPTYGNAME`).
+  - Windows tests `prompt_windows_test.go` (UTF-16/emoji/control preservation,
+    CR/LF, 512/513 UTF-8-byte cap including multibyte/surrogate crossing cap,
+    unpaired high/low surrogate failures, read error/EOF/no-progress, fake
+    console full `Prompt` with state save/restore on success/error/panic, fake
+    terminal output no passthrough echo).
+  - CLI PTY suite moved to `cmd/familyvault/pty_unix_test.go` (`linux ||
+    darwin`) with platform helper files; `/proc` argv/env inspection runs only
+    on Linux; shared test constants/helpers moved to portable
+    `test_helpers_test.go` so `cmd/familyvault` tests compile on all targets.
+    Added `cmd/familyvault/cli_windows_test.go` for fail-closed/close behavior
+    of `termui.Open`.
+- **Interoperability harness/fixtures/tests**:
+  - `cmd/familyvault-interop` non-product headless tool: `create --dir --size`
+    (random secret, public `vault.Create`, 0600 `storage.Publish`, manifest),
+    `unlock --dir` (all three pairs exact via public `vault.Unlock`),
+    `fixtures` (frozen small + Python 1 MiB), and `unlock-others --root --self`
+    for CI cross-OS exchanges.
+  - independent Python reference (`tools/reference_v1.py`) now lazy-imports
+    `cryptography` (so stdlib-only GF/Shamir differential tests work without
+    Python crypto) and adds `create_vault(secret, passphrases, rand_bytes,
+    verify)`; existing vectors/selftest unchanged.
+  - committed fixtures: existing `testdata/frozen-v1/` small deterministic set,
+    plus new `testdata/interop/python-v1-1mib/artifact{1,2,3}.json` +
+    `manifest.json` + `testdata/interop/README.md` (1 MiB pattern secret,
+    independent Python generation with random key material, all three pairs
+    verified at generation).
+  - `internal/interop/interop_test.go` runs on every OS: small frozen all pairs,
+    Python 1 MiB fixture manifest SHA + all pairs, and Python reference unlock
+    of Go-created artifacts (skips only when Python/cryptography is unavailable).
+  - `cmd/familyvault/interop_unix_test.go` (`linux || darwin`): actual CLI PTY
+    unlock of Python 1 MiB fixture all three pairs; CLI PTY create 1 MiB ->
+    actual `tools/reference_v1.py unlock` via controlling PTY exact stdout and
+    echo restoration.
+  - `scripts/interop.sh`: builds CLI/interop tool, runs Go fixture tests/tool,
+    Unix CLI PTY interop tests, dynamic Python-reference create -> Go unlock
+    (small + 1 MiB), and Go create -> Python-reference unlock (1 MiB + small).
+  - `.github/workflows/ci.yml`: `cross-check` (cross builds/test compile + interop
+    harness), `platform-tests` matrix ubuntu/macos-latest/windows-latest (module
+    verify, vet, headless tests, native builds, fixture checks, random 1 MiB
+    artifact creation/upload), and `cross-os-interop` matrix (downloads all
+    three OS artifact sets and each OS unlocks the other two, executing the 6
+    ordered cross-OS pairs).
+- **Storage platform handling**:
+  - `internal/storage/mode_unix.go`: 0600 chmod + verified `Perm()==0600`.
+  - `internal/storage/mode_windows.go`: clears read-only via 0200 and documents
+    that Windows ACLs, not POSIX mode bits, govern access.
+  - `internal/storage/sync_unix.go`: best-effort parent directory fsync;
+    `sync_windows.go`: documented no-op (file contents already flushed);
+    `sync_other.go`/`mode_other.go` fallbacks.
+  - Tests made cross-platform: `testplatform_unix_test.go` /
+    `testplatform_windows_test.go` helpers (symlink skip when unsupported,
+    read-only dir mode skip on root/Windows, Unix 0600 assertion vs Windows
+    regular/writable + ACL documentation, crash helper SIGKILL on Unix vs
+    immediate nonzero exit on Windows); FIFO tests moved to
+    `read_fifo_unix_test.go`; added `TestPublishFinalIsHardlinkToTemp`,
+    `publish_windows_test.go` (NTFS hardlink identity, no-clobber, rollback,
+    unsupported hardlink fail-closed), `publish_darwin_test.go` (APFS/local
+    hardlink identity/no-clobber/0600).
+  - `vault/shamir_test.go` Python lookup now accepts `python3` or `python` and
+    skips with an explicit message only if neither exists; lazy cryptography
+    import keeps 1,000-vector differential working on stdlib-only Python.
+- **Docs:** new `docs/cross-platform.md`; updated `docs/operations.md` platform
+  permissions/filesystems/hardlink notes and not-yet-executed status;
+  `docs/fmea-verification-matrix.md` rows FM-11/FM-17/FM-19/FM-24/FM-35/FM-37
+  and header evidence; this section.
+
+## Verification commands and results (Linux host)
+
+Run from repository root with `export PATH=/usr/local/go/bin:$PATH`:
+
+```sh
+go mod verify
+# all modules verified
+
+go vet ./...
+# clean (no output)
+
+CGO_ENABLED=0 go test ./... -count=1 -timeout 480s
+# ok familyvault/cmd/familyvault 43.123s
+# ?  familyvault/cmd/familyvault-bench [no test files]
+# ?  familyvault/cmd/familyvault-interop [no test files]
+# ok familyvault/internal/interop 6.920s
+# ok familyvault/internal/storage 0.717s
+# ok familyvault/internal/termui 0.009s
+# ok familyvault/vault 15.766s
+
+scripts/check-platforms.sh --no-tests
+# go version go1.27.5 linux/amd64; go mod verify verified
+# native + per-target go vet clean
+# linux/amd64, darwin/arm64, windows/amd64: CLI, interop, bench built;
+# 5 test packages compiled per target with GOOS/GOARCH go test -c (CGO_ENABLED=0)
+# CHECK_PLATFORMS_OK
+
+CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o /tmp/opencode/familyvault-linux  ./cmd/familyvault
+/tmp/opencode/familyvault-linux version
+# familyvault v1.0.0 format family-vault-member/v1
+CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o /tmp/opencode/familyvault-darwin ./cmd/familyvault
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o /tmp/opencode/familyvault.exe    ./cmd/familyvault
+# all three builds succeeded
+
+scripts/interop.sh
+# internal/interop 3 tests PASS; frozen small + Python 1 MiB all 3 pairs exact;
+# CLI PTY interop tests PASS (Python 1 MiB fixture unlock all pairs;
+# CLI-created 1 MiB unlocked by reference_v1.py exact);
+# dynamic Python reference create -> Go unlock small + 1 MiB exact;
+# Go create -> Python reference unlock 1 MiB and 8192-byte all pairs exact;
+# INTEROP_OK
+```
+
+Exact local interop evidence (from `scripts/interop.sh`):
+
+- `TestFrozenSmallArtifactsAllPairs` PASS; `TestPythonOneMiBFixtureAllPairs`
+  PASS (manifest SHA-256 matched); `TestPythonReferenceUnlocksGoArtifacts`
+  PASS; `familyvault-interop fixtures`: frozen small 8 bytes and Python 1 MiB
+  all 3 pairs exact.
+- `TestCLIInteropUnlockPythonOneMiBFixtureAllPairs` PASS (CLI PTY all pairs
+  exact); `TestCLIInteropLinuxCreatedArtifactsUnlockedByPythonReference` PASS
+  (CLI-created 1 MiB -> actual `reference_v1.py unlock` via PTY exact stdout,
+  echo restored); `TestCLIUnlockFrozenBinaryAllPairs` PASS.
+- Python reference created small 8 B + 1 MiB artifact sets; Go
+  `familyvault-interop unlock` unlocked all 3 pairs exact for both.
+- Go headless create 1 MiB + 8 KiB artifact sets; Python reference unlocked all
+  3 pairs exact for both.
+
+## Unrun / CI-gated items (honest status)
+
+- macOS (`darwin/arm64`) PTY and CLI PTY tests compile here (`go test -c`) but
+  were not executed on this Linux host; the macOS CI job in
+  `.github/workflows/ci.yml` runs them. Manual macOS verification commands are
+  in `docs/cross-platform.md`.
+- Windows (`windows/amd64`) adapter/fake-console tests, storage hardlink tests,
+  and CLI portable tests compile here (`go test -c`) and are wired into the
+  Windows CI job, but were not executed on this Linux host. Real interactive
+  Windows console hidden-prompt behavior (CONIN$/CONOUT$ + ReadConsoleW) remains
+  manual/CI-gated because GitHub runners are non-interactive; exact commands are
+  in `docs/cross-platform.md`.
+- The 6 ordered cross-OS pairs are implemented in the CI workflow using
+  per-OS random 1 MiB artifacts and `familyvault-interop unlock-others`; they
+  were not executed in this Linux environment and no non-Linux artifacts/runs
+  are faked as local evidence.
+- Performance/benchmark harness remains Linux PTY runtime only; ticket #6 only
+  cross-compiled `cmd/familyvault-bench` for all targets.

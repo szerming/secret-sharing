@@ -191,12 +191,22 @@ for _ in range(1000):
     c23 = mod.combine_shares(2, shares[1], 3, shares[2])
     print(dek.hex(), coeff.hex(), shares[0].hex(), shares[1].hex(), shares[2].hex(), c12.hex(), c13.hex(), c23.hex())
 `
-	cmd := exec.Command("python3", "-B", "-c", python, refPath)
+	pythonBin := ""
+	for _, name := range []string{"python3", "python"} {
+		if p, err := exec.LookPath(name); err == nil {
+			pythonBin = p
+			break
+		}
+	}
+	if pythonBin == "" {
+		t.Skip("python3/python not found; independent Shamir differential skipped")
+	}
+	cmd := exec.Command(pythonBin, "-B", "-c", python, refPath)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("python3 reference failed: %v\n%s", err, stderr.String())
+		t.Fatalf("python reference failed (%s): %v\n%s", pythonBin, err, stderr.String())
 	}
 	scanner := bufio.NewScanner(bytes.NewReader(out))
 	scanner.Buffer(make([]byte, 1024), 1<<20)

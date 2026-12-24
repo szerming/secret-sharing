@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package main
 
@@ -16,7 +16,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-	"unsafe"
 
 	"familyvault/internal/termui"
 	"familyvault/vault"
@@ -47,26 +46,6 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func openPTY(t *testing.T) (*os.File, string) {
-	t.Helper()
-	fd, err := syscall.Open("/dev/ptmx", syscall.O_RDWR|syscall.O_NOCTTY, 0)
-	if err != nil {
-		t.Skipf("cannot open /dev/ptmx: %v", err)
-	}
-	var unlock int32
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), uintptr(syscall.TIOCSPTLCK), uintptr(unsafe.Pointer(&unlock))); errno != 0 {
-		syscall.Close(fd)
-		t.Fatalf("TIOCSPTLCK: %v", errno)
-	}
-	var ptn uint32
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), uintptr(syscall.TIOCGPTN), uintptr(unsafe.Pointer(&ptn))); errno != 0 {
-		syscall.Close(fd)
-		t.Fatalf("TIOCGPTN: %v", errno)
-	}
-	slavePath := fmt.Sprintf("/dev/pts/%d", ptn)
-	return os.NewFile(uintptr(fd), "ptmx"), slavePath
-}
-
 func openSlave(t *testing.T, path string) *os.File {
 	t.Helper()
 	fd, err := syscall.Open(path, syscall.O_RDWR|syscall.O_NOCTTY, 0)
@@ -74,30 +53,6 @@ func openSlave(t *testing.T, path string) *os.File {
 		t.Fatalf("open slave %s: %v", path, err)
 	}
 	return os.NewFile(uintptr(fd), path)
-}
-
-func disableOutputProcessing(t *testing.T, f *os.File) {
-	t.Helper()
-	var tio syscall.Termios
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), uintptr(syscall.TCGETS), uintptr(unsafe.Pointer(&tio))); errno != 0 {
-		t.Fatalf("TCGETS: %v", errno)
-	}
-	tio.Oflag &^= 0x1 // OPOST
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), uintptr(syscall.TCSETS), uintptr(unsafe.Pointer(&tio))); errno != 0 {
-		t.Fatalf("TCSETS: %v", errno)
-	}
-}
-
-func slaveEchoEnabled(t *testing.T, slavePath string) bool {
-	t.Helper()
-	f := openSlave(t, slavePath)
-	defer f.Close()
-	var tio syscall.Termios
-	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), uintptr(syscall.TCGETS), uintptr(unsafe.Pointer(&tio))); errno != 0 {
-		t.Fatalf("TCGETS: %v", errno)
-	}
-	const linuxECHO = 0x8
-	return tio.Lflag&linuxECHO != 0
 }
 
 type ptyOutput struct {
@@ -332,16 +287,6 @@ func (p *cliProc) assertNoPassInTerminalOutput(secret string) {
 	}
 }
 
-func tempThreeOutputs(t *testing.T) [3]string {
-	t.Helper()
-	dir := t.TempDir()
-	return [3]string{
-		filepath.Join(dir, "member1.json"),
-		filepath.Join(dir, "member2.json"),
-		filepath.Join(dir, "member3.json"),
-	}
-}
-
 func createWithPasses(t *testing.T, args []string, opt procOpts, pass []string, check func(*cliProc)) *cliProc {
 	t.Helper()
 	p := startCLI(t, args, opt)
@@ -371,13 +316,6 @@ func unlockWithPasses(t *testing.T, args []string, opt procOpts, members []int, 
 	}
 	return p
 }
-
-var (
-	vecPass1 = "correct horse battery staple one"
-	vecPass2 = "correct horse battery staple two"
-	vecPass3 = "correct horse battery staple three"
-	vecBin   = []byte{0x00, 0x01, 0x02, 'A', 'B', 0x00, 0x0a, 0xff}
-)
 
 func writeVecArtifacts(t *testing.T) [3]string {
 	t.Helper()
@@ -537,14 +475,6 @@ func TestCLICreateFromSecretFileBinaryRetryWrongAndUnlock(t *testing.T) {
 	up.assertEchoRestored()
 }
 
-func threePathsFor(dir string) [3]string {
-	return [3]string{
-		filepath.Join(dir, "m1.json"),
-		filepath.Join(dir, "m2.json"),
-		filepath.Join(dir, "m3.json"),
-	}
-}
-
 func TestCLIUnlockFrozenBinaryAllPairs(t *testing.T) {
 	paths := writeVecArtifacts(t)
 	specs := []struct {
@@ -572,6 +502,11 @@ func TestCLIUnlockFrozenBinaryAllPairs(t *testing.T) {
 
 func readProcCmdlineEnv(t *testing.T, pid int) (string, string) {
 	t.Helper()
+	if runtime.GOOS != "linux" {
+		// /proc is Linux-only; argv/env source inspection is covered by the
+		// portable static test and Linux PTY test.
+		return "", ""
+	}
 	cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
 	if err != nil {
 		t.Fatalf("read proc cmdline: %v", err)

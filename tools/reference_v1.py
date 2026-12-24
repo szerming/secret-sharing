@@ -16,11 +16,10 @@ import base64
 import getpass
 import hashlib
 import json
+import os
 import sys
 import unicodedata
 from pathlib import Path
-
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 FORMAT = "family-vault-member/v1"
 MAX_SECRET = 1 << 20
@@ -188,6 +187,14 @@ def parse_artifact(data: bytes) -> dict:
     }
 
 
+def _aesgcm(key: bytes):
+    # Lazy import keeps GF(256)/Shamir differential tests usable with stdlib
+    # Python only; artifact creation/unlock requires the 'cryptography' package.
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    return AESGCM(key)
+
+
 def unwrap_share(a: dict, passphrase: bytes) -> bytes:
     key = hashlib.scrypt(
         norm_passphrase(passphrase, new_policy=False),
@@ -199,7 +206,7 @@ def unwrap_share(a: dict, passphrase: bytes) -> bytes:
         maxmem=1024 * 1024 * 1024,
     )
     try:
-        share = AESGCM(key).decrypt(
+        share = _aesgcm(key).decrypt(
             a["share_nonce"], a["wrapped"], aad_share(a["vault_id"], a["generation"], a["member_index"])
         )
     except Exception as exc:
@@ -220,7 +227,7 @@ def unlock_pair(a1: dict, a2: dict, p1: bytes, p2: bytes) -> bytes:
     s2 = unwrap_share(a2, p2)
     dek = combine_shares(a1["member_index"], s1, a2["member_index"], s2)
     try:
-        pt = AESGCM(dek).decrypt(
+        pt = _aesgcm(dek).decrypt(
             a1["payload_nonce"], a1["payload_ct"], aad_payload(a1["vault_id"], a1["generation"])
         )
     except Exception as exc:
@@ -228,6 +235,76 @@ def unlock_pair(a1: dict, a2: dict, p1: bytes, p2: bytes) -> bytes:
     if not (1 <= len(pt) <= MAX_SECRET):
         raise ValueError("plaintext length invalid")
     return pt
+
+
+def create_vault(secret: bytes, passphrases: list[bytes], rand_bytes=None, verify: bool = False) -> list[bytes]:
+    """Independently create three v1 member artifacts from raw secret/passphrases.
+
+    Uses os.urandom unless a deterministic test rand_bytes callable is supplied.
+    With verify=True it re-parses and independently unlocks all three pairs.
+    """
+    if not (1 <= len(secret) <= MAX_SECRET):
+        raise ValueError("secret length invalid")
+    if len(passphrases) != 3:
+        raise ValueError("exactly three passphrases required")
+    if rand_bytes is None:
+        rand_bytes = os.urandom
+    normalized = [norm_passphrase(p, new_policy=True) for p in passphrases]
+
+    def draw(n: int) -> bytes:
+        b = rand_bytes(n)
+        if not isinstance(b, (bytes, bytearray)) or len(b) != n:
+            raise ValueError("randomness source returned wrong length")
+        return bytes(b)
+
+    if len(set(normalized)) != 3:
+        raise ValueError("passphrases must be pairwise distinct")
+    vid = draw(16)
+    gen = 1
+    dek = draw(32)
+    coeff = draw(32)
+    payload_nonce = draw(12)
+    shares = split_dek(dek, coeff)
+    payload_ct = _aesgcm(dek).encrypt(payload_nonce, secret, aad_payload(vid, gen))
+    artifacts = []
+    for i in range(3):
+        salt = draw(16)
+        share_nonce = draw(12)
+        key = hashlib.scrypt(
+            normalized[i],
+            salt=salt,
+            n=SCRYPT_N,
+            r=SCRYPT_R,
+            p=SCRYPT_P,
+            dklen=32,
+            maxmem=1024 * 1024 * 1024,
+        )
+        wrapped = _aesgcm(key).encrypt(
+            share_nonce, shares[i], aad_share(vid, gen, i + 1)
+        )
+        art = {
+            "format": FORMAT,
+            "vault_id": base64.urlsafe_b64encode(vid).rstrip(b"=").decode(),
+            "generation": gen,
+            "member_index": i + 1,
+            "payload": {
+                "nonce": base64.urlsafe_b64encode(payload_nonce).rstrip(b"=").decode(),
+                "ciphertext": base64.urlsafe_b64encode(payload_ct).rstrip(b"=").decode(),
+            },
+            "member_share": {
+                "salt": base64.urlsafe_b64encode(salt).rstrip(b"=").decode(),
+                "nonce": base64.urlsafe_b64encode(share_nonce).rstrip(b"=").decode(),
+                "wrapped": base64.urlsafe_b64encode(wrapped).rstrip(b"=").decode(),
+            },
+        }
+        compact = json.dumps(art, separators=(",", ":")).encode("utf-8")
+        artifacts.append(compact)
+    if verify:
+        parsed = [parse_artifact(b) for b in artifacts]
+        for i, j in ((0, 1), (0, 2), (1, 2)):
+            if unlock_pair(parsed[i], parsed[j], passphrases[i], passphrases[j]) != secret:
+                raise ValueError("pre-write verification failed")
+    return artifacts
 
 
 def emit_vectors() -> None:
@@ -239,7 +316,7 @@ def emit_vectors() -> None:
     shares = split_dek(dek, coeff)
     pt = bytes.fromhex("0001024142000aff")
     nonce = bytes.fromhex("101112131415161718191a1b")
-    ct = AESGCM(dek).encrypt(nonce, pt, aad_payload(vid, gen))
+    ct = _aesgcm(dek).encrypt(nonce, pt, aad_payload(vid, gen))
     passes = [
         b"correct horse battery staple one",
         b"correct horse battery staple two",
@@ -258,7 +335,7 @@ def emit_vectors() -> None:
     artifacts = []
     for i in range(3):
         key = hashlib.scrypt(passes[i], salt=salts[i], n=SCRYPT_N, r=SCRYPT_R, p=SCRYPT_P, dklen=32, maxmem=1024 * 1024 * 1024)
-        wrapped = AESGCM(key).encrypt(snonces[i], shares[i], aad_share(vid, gen, i + 1))
+        wrapped = _aesgcm(key).encrypt(snonces[i], shares[i], aad_share(vid, gen, i + 1))
         art = {
             "format": FORMAT,
             "vault_id": base64.urlsafe_b64encode(vid).rstrip(b"=").decode(),

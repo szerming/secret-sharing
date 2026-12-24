@@ -1,0 +1,18 @@
+{
+  "format": "family-vault-member/v1",
+  "provenance": "independent Python reference tools/reference_v1.py create_vault",
+  "secret_size": 1048576,
+  "secret_pattern": "secret[i] = (i*37 + 11) mod 256 for i in 0..1048575",
+  "secret_sha256": "3a814d27145f9540c495715da2f85208f3805c323d7da3e9867df2992be4432d",
+  "passphrases": [
+    "correct horse battery staple one",
+    "correct horse battery staple two",
+    "correct horse battery staple three"
+  ],
+  "artifact_sha256": [
+    "c72e1409a5e96d9d1bba57aae66f629a70671b0572954f693cc293a89e20058e",
+    "ca87a8ec5a906d353f3211ca70c67b9a864c099beead734967f22015d2dbde96",
+    "530fa555c103cb91407e918003b0ceda0541f66abf6e26b9d684772e05ef0ae1"
+  ],
+  "notes": "Random DEK/vault ID/salts/nonces/wrapped shares generated with os.urandom; frozen fixture for cross-platform interop tests."
+}

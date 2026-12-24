@@ -1,0 +1,114 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  cross-check:
+    name: Cross-platform build/test compilation and interop harness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - name: Verify pinned modules
+        run: go mod verify
+      - name: Build and test-compile linux/amd64, darwin/arm64, windows/amd64
+        run: scripts/check-platforms.sh --no-tests
+      - name: Interoperability harness (fixtures, CLI PTY, Python reference when available)
+        run: scripts/interop.sh
+
+  platform-tests:
+    name: Test and create artifacts (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux
+            os: ubuntu-latest
+          - label: darwin
+            os: macos-latest
+          - label: windows
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - name: Verify modules
+        run: go mod verify
+        shell: bash
+      - name: Vet
+        run: go vet ./...
+        shell: bash
+      - name: Headless tests (CGO_ENABLED=0)
+        run: CGO_ENABLED=0 go test ./... -count=1 -timeout 480s
+        shell: bash
+      - name: Build native CLI (CGO_ENABLED=0)
+        run: CGO_ENABLED=0 go build -trimpath -o dist/familyvault ./cmd/familyvault
+        shell: bash
+      - name: Build interop tool (CGO_ENABLED=0)
+        run: CGO_ENABLED=0 go build -trimpath -o dist/familyvault-interop ./cmd/familyvault-interop
+        shell: bash
+      - name: Verify frozen small and Python 1 MiB fixtures on this OS
+        run: CGO_ENABLED=0 go run ./cmd/familyvault-interop fixtures
+        shell: bash
+      - name: Create random 1 MiB artifacts on this OS
+        run: CGO_ENABLED=0 go run ./cmd/familyvault-interop create --dir interop-out --size 1048576
+        shell: bash
+      - name: Upload this OS's random artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: interop-${{ matrix.label }}
+          path: interop-out/
+          if-no-files-found: error
+
+  cross-os-interop:
+    name: Cross-OS artifact unlock (${{ matrix.label }})
+    needs: platform-tests
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux
+            os: ubuntu-latest
+            self: interop-linux
+          - label: darwin
+            os: macos-latest
+            self: interop-darwin
+          - label: windows
+            os: windows-latest
+            self: interop-windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: interop-linux
+          path: exchanged/interop-linux
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: interop-darwin
+          path: exchanged/interop-darwin
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: interop-windows
+          path: exchanged/interop-windows
+      - name: Unlock artifacts created on the other two platforms (exact secret bytes)
+        run: CGO_ENABLED=0 go run ./cmd/familyvault-interop unlock-others --root exchanged --self "${{ matrix.self }}"
+        shell: bash

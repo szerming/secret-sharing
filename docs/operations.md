@@ -1,9 +1,12 @@
 # Family Recovery Vault — Operations Notes and Accepted Residuals
 
-**Status:** Operational residual register for ticket #4. This is not the full
-operator SOP/runbook; that is expanded under ticket #7. No recovery, backup/DR,
-partial/fork, cross-platform PTY, or OOM drill is claimed as run here. See the
-"Not yet executed / tracked elsewhere" section at the end.
+**Status:** Operational residual register updated through ticket #6 (platform
+permissions, supported filesystems, hardlink publication, and cross-platform
+terminal/interop notes). This is not the full operator SOP/runbook; that is
+expanded under ticket #7. No recovery, backup/DR, partial/fork, or OOM drill is
+claimed as run here, and macOS/Windows runtime PTY/console behavior is
+CI/manual-gated rather than claimed from this Linux host. See the "Not yet
+executed / tracked elsewhere" section at the end and `docs/cross-platform.md`.
 
 This document records the accepted FMEA residuals required by
 `docs/go-implementation-spec.md` §11/§14 and the operational mitigations that
@@ -153,14 +156,31 @@ v2 suite; do not lower v1 KDF parameters per artifact.
   no automatic deletion of final files occurs across runs. A crash can leave
   0600 temporary `.familyvault-*.tmp` files (artifact material only, no secret
   plaintext); remove them deliberately after inspecting the directory.
-- Unix: use a per-user directory; artifacts/temps are created 0600. Windows:
-  inherited directory ACLs govern access; use a restricted per-user profile
-  directory because Go mode bits do not fully control Windows ACLs.
-- Publisher requires a hardlink-capable local filesystem (ext4/APFS/NTFS-like).
-  FAT/exFAT/restricted network mounts fail closed without overwriting; the
-  error names the unsupported publish and suggests a local filesystem.
+- Unix: use a per-user directory; artifacts/temps are opened, chmodded, and
+  verified 0600. Windows: inherited directory ACLs govern access; Go mode bits
+  only toggle the read-only attribute (`0200`) and `Chmod(0600)` does not create
+  a POSIX owner-only ACL. Use a per-user profile directory with restricted ACLs
+  and treat file permissions as best effort on Windows.
+- Publisher requires a hardlink-capable local filesystem on the same volume as
+  the destination:
+  - Supported: local ext4/APFS and local NTFS-like volumes with same-directory
+    hardlinks.
+  - Fail closed: FAT/exFAT, restricted network/SMB-style mounts, or any
+    filesystem/volume where `os.Link` is unsupported. No overwrite/rename
+    fallback is used; the error names the hard-link/local-filesystem
+    requirement and temps are removed on ordinary errors.
+- Unix parent-directory `fsync` is best-effort (unsupported filesystem errors
+  are ignored); on Windows directory fsync is a no-op and file contents are
+  flushed before linking. Rollback unlinks only links created by the current
+  run whose destination still matches the temp file identity (`os.SameFile`)
+  and exact artifact bytes; replaced files are left untouched.
 - Prompts read only the controlling terminal (`/dev/tty` on Unix,
   `CONIN$/CONOUT$` on Windows), never stdin; `--secret -` refuses terminal stdin.
+  Unix raw mode preserves control bytes for policy rejection; Windows uses
+  `ReadConsoleW` UTF-16 decoding with console mode saved/restored on all paths.
+  Both enforce the 512-byte printable contract (returning 513 bytes for overlong
+  input rather than truncating). See `docs/cross-platform.md` for the full
+  adapter design, verification matrix, and manual Windows/macOS commands.
 - `unlock` writes exact secret bytes to stdout only after successful
   authentication and prints the rotation advisory on stderr.
 
@@ -175,8 +195,16 @@ These are explicitly **not** claimed as completed by ticket #4/#5:
   was not specified, so the ≥512 MiB envelope was tested on the reference host
   under an explicit swap-disabled cgroup cap (residual `ASM-02`/`RSK-02`), and
   an actual OS OOM-kill drill was not run;
-- macOS/Windows runtime PTY tests; only Linux PTY tests ran here and
-  `windows/amd64` + `darwin/arm64` cross-compiles were verified (ticket #6);
+- macOS/Windows runtime PTY/console tests and the six ordered cross-OS
+  artifact pairs: ticket #6 added build-tagged macOS PTY test files, Windows
+  fake-console/adapter and hardlink tests, the headless `familyvault-interop`
+  tool, committed Python 1 MiB fixture, `scripts/interop.sh`,
+  `scripts/check-platforms.sh`, and the `.github/workflows/ci.yml` matrix that
+  executes the 6 ordered pairs. On this Linux host only Linux runtime tests,
+  cross-compiles, and `go test -c` for darwin/arm64 + windows/amd64 were
+  executed; macOS/Windows runtime results and Windows interactive-console
+  hidden-prompt checks are CI/manual-pending (see `docs/cross-platform.md`).
+  No non-Linux run or artifact is claimed as locally executed.
 - full operator SOP, release packaging, archival exit bundle, SBOM/licence
   notices, Q-002 project licence selection, and `govulncheck` CI gate
   (tickets #7/#8/#9/#10).

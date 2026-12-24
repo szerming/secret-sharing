@@ -265,7 +265,7 @@ func publishWith(paths [3]string, artifacts [3][]byte, hooks *publishHooks) (ret
 			}
 			return failTemp(fmt.Errorf("write temporary file for %s: %w", paths[i], werr))
 		}
-		if err := f.Chmod(0o600); err != nil {
+		if err := enforceOwnerOnlyMode(f); err != nil {
 			return failTemp(fmt.Errorf("set temporary file mode for %s: %w", paths[i], err))
 		}
 		if err := h.sync(f); err != nil {
@@ -393,23 +393,4 @@ func destinationUnchanged(path string, tempInfo os.FileInfo, want []byte) (bool,
 	}
 	clearBytes(got)
 	return true, nil
-}
-
-// syncParentDirs performs best-effort directory fsync on Unix-like systems.
-// Unsupported platforms/filesystems and errors are ignored.
-func syncParentDirs(abs [3]string) {
-	seen := make(map[string]struct{}, 3)
-	for i := 0; i < 3; i++ {
-		dir := filepath.Dir(abs[i])
-		if _, ok := seen[dir]; ok {
-			continue
-		}
-		seen[dir] = struct{}{}
-		d, err := os.Open(dir)
-		if err != nil {
-			continue
-		}
-		_ = d.Sync()
-		_ = d.Close()
-	}
 }
