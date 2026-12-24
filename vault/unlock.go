@@ -222,3 +222,11 @@ func unlockWithPrompter(artifacts [2][]byte, ask func(memberIndex, attempt int) 
 	}
 	return combineAndDecrypt(arts[0], shares[0], arts[1], shares[1])
 }
+
+// ValidatePair performs the pre-prompt structural matching validation for two
+// parsed artifacts: distinct member indices in 1..3, matching vault ID and
+// generation, and byte-identical payload nonce and ciphertext. All failures
+// wrap ErrStructural and occur before any passphrase prompt or key derivation.
+func ValidatePair(a, b Artifact) error {
+	return validatePair(a, b)
+}
