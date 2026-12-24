@@ -139,6 +139,7 @@ type publishHooks struct {
 	close     func(*os.File) error
 	link      func(oldname, newname string) error
 	afterLink func(index int, tempPath, finalPath string)
+	rand      io.Reader
 }
 
 func (h *publishHooks) withDefaults() *publishHooks {
@@ -158,6 +159,9 @@ func (h *publishHooks) withDefaults() *publishHooks {
 	if out.link == nil {
 		out.link = os.Link
 	}
+	if out.rand == nil {
+		out.rand = rand.Reader
+	}
 	return out
 }
 
@@ -167,9 +171,9 @@ type tempRecord struct {
 	removed bool
 }
 
-func randomTempName(dir string) (string, error) {
+func randomTempName(dir string, r io.Reader) (string, error) {
 	var rnd [16]byte
-	if _, err := io.ReadFull(rand.Reader, rnd[:]); err != nil {
+	if _, err := io.ReadFull(r, rnd[:]); err != nil {
 		return "", fmt.Errorf("generate temporary file name: %w", err)
 	}
 	const hexDigits = "0123456789abcdef"
@@ -188,9 +192,9 @@ func randomTempName(dir string) (string, error) {
 	return b.String(), nil
 }
 
-func createTemp(dir string) (*os.File, string, error) {
+func createTemp(dir string, r io.Reader) (*os.File, string, error) {
 	for attempt := 0; attempt < 32; attempt++ {
-		name, err := randomTempName(dir)
+		name, err := randomTempName(dir, r)
 		if err != nil {
 			return nil, "", err
 		}
@@ -241,7 +245,7 @@ func publishWith(paths [3]string, artifacts [3][]byte, hooks *publishHooks) (ret
 	// is created until all three temp files are complete.
 	for i := 0; i < 3; i++ {
 		dir := filepath.Dir(abs[i])
-		f, tempPath, err := createTemp(dir)
+		f, tempPath, err := createTemp(dir, h.rand)
 		if err != nil {
 			return fmt.Errorf("create temporary file for %s: %w", paths[i], err)
 		}

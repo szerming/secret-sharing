@@ -3,6 +3,7 @@ package vault
 import (
 	"bytes"
 	"errors"
+	"io"
 	"testing"
 )
 
@@ -116,22 +117,32 @@ func TestCreateRNGAndKDFFailurePaths(t *testing.T) {
 		[]byte("correct horse battery three"),
 	}
 	// Draw layout: vaultID(16), DEK(32), payload nonce(12), coeff(32),
-	// salt1(16), nonce1(12), salt2(16), nonce2(12), salt3(16), nonce3(12).
-	draws := []struct{ start, length int }{
-		{0, 16}, {16, 32}, {48, 12}, {60, 32},
-		{92, 16}, {108, 12}, {120, 16}, {136, 12}, {148, 16}, {164, 12},
-	}
-	for di, d := range draws {
-		for _, limit := range []int{d.start, d.start + d.length - 1} {
-			capture, kdf := newCapturingKDF(fastKDF)
-			r := &failAfterReader{data: patternBytes(256), limit: limit, err: errors.New("rng fail")}
-			out, err := createWith(secret, passes, r, kdf)
-			assertErrIs(t, err, ErrIO)
-			if !artifactsZero(out) {
-				t.Fatalf("draw %d limit %d returned artifacts", di, limit)
-			}
-			capture.assertAllZero(t)
+	// salt1(16), nonce1(12), salt2(16), nonce2(12), salt3(16), nonce3(12):
+	// 10 draw sites, 176 bytes total. Exercise a failure/short read at every
+	// byte boundary so every draw site (start, interior, and final byte) is
+	// covered.
+	const totalDrawBytes = 16 + 32 + 12 + 32 + 3*(16+12)
+	for limit := 0; limit < totalDrawBytes; limit++ {
+		capture, kdf := newCapturingKDF(fastKDF)
+		r := &failAfterReader{data: patternBytes(256), limit: limit, err: errors.New("rng fail")}
+		out, err := createWith(secret, passes, r, kdf)
+		assertErrIs(t, err, ErrIO)
+		if !artifactsZero(out) {
+			t.Fatalf("rng limit %d returned artifacts", limit)
 		}
+		capture.assertAllZero(t)
+	}
+	// A short read that reports io.ErrUnexpectedEOF (from io.ReadFull) also
+	// aborts with zero artifacts and no fallback.
+	for _, limit := range []int{0, 15, 16, 47, 48, 59, 60, 91, 92, 163, 164, 175} {
+		capture, kdf := newCapturingKDF(fastKDF)
+		r := &failAfterReader{data: patternBytes(256), limit: limit, err: io.ErrUnexpectedEOF}
+		out, err := createWith(secret, passes, r, kdf)
+		assertErrIs(t, err, ErrIO)
+		if !artifactsZero(out) {
+			t.Fatalf("short rng limit %d returned artifacts", limit)
+		}
+		capture.assertAllZero(t)
 	}
 	capture, kdf := newCapturingKDF(fastKDF)
 	out, err := createWith(secret, passes, nil, kdf)

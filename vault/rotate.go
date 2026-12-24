@@ -23,6 +23,7 @@ func rotateWith(oldArtifacts [2][]byte, oldPassphrases [2][]byte, newPassphrases
 }
 
 func rotateWithHooks(oldArtifacts [2][]byte, oldPassphrases [2][]byte, newPassphrases [3][]byte, rng io.Reader, derive kdfFunc, hooks *cryptoHooks) (out [3][]byte, retErr error) {
+	h := hooks.withDefaults()
 	a, b, err := parsePair(oldArtifacts)
 	if err != nil {
 		return out, err
@@ -72,13 +73,13 @@ func rotateWithHooks(oldArtifacts [2][]byte, oldPassphrases [2][]byte, newPassph
 		oldNorm[i] = n
 	}
 	for i := 0; i < 2; i++ {
-		share, err := unwrapShareNorm(arts[i], oldNorm[i], derive)
+		share, err := unwrapShareNormWithOpen(arts[i], oldNorm[i], derive, h.open)
 		if err != nil {
 			return out, err
 		}
 		shares[i] = share
 	}
-	secret, err = combineAndDecrypt(arts[0], shares[0], arts[1], shares[1])
+	secret, err = combineAndDecryptWithOpen(arts[0], shares[0], arts[1], shares[1], h.open)
 	if err != nil {
 		return out, err
 	}
@@ -132,6 +133,7 @@ func rotatePrompterWithHooks(oldArtifacts [2][]byte,
 	askOld func(memberIndex, attempt int) ([]byte, error),
 	askNew func(memberIndex int) ([]byte, error),
 	rng io.Reader, derive kdfFunc, hooks *cryptoHooks) (out [3][]byte, retErr error) {
+	h := hooks.withDefaults()
 	a, b, err := parsePair(oldArtifacts)
 	if err != nil {
 		return out, err
@@ -191,7 +193,7 @@ func rotatePrompterWithHooks(oldArtifacts [2][]byte,
 			if normErr != nil {
 				return out, normErr
 			}
-			share, unwrapErr := unwrapShareNorm(art, norm, derive)
+			share, unwrapErr := unwrapShareNormWithOpen(art, norm, derive, h.open)
 			if unwrapErr == nil {
 				gotShare = share
 				keptNorm = norm
@@ -213,7 +215,7 @@ func rotatePrompterWithHooks(oldArtifacts [2][]byte,
 		oldNorm[pos] = keptNorm
 	}
 
-	secret, err = combineAndDecrypt(arts[0], shares[0], arts[1], shares[1])
+	secret, err = combineAndDecryptWithOpen(arts[0], shares[0], arts[1], shares[1], h.open)
 	if err != nil {
 		return out, err
 	}

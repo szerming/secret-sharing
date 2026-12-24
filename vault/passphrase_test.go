@@ -176,6 +176,12 @@ func TestNormalizePassphraseLengthCaps(t *testing.T) {
 	if err != nil || len(out) != 512 {
 		t.Fatalf("NFC 512-byte boundary: len=%d err=%v", len(out), err)
 	}
+	rawNFC513 := append(append([]byte(nil), rawNFC512...), 'a') // 249 raw -> exactly 513 bytes NFC
+	if out, err := NormalizePassphrase(rawNFC513, true); err == nil || out != nil {
+		t.Fatalf("NFC 513 accepted (len=%d)", len(out))
+	} else {
+		assertErrIs(t, err, ErrPolicy)
+	}
 	rawNFC516 := bytes.Repeat(expander, 125) // 250 raw -> 516 bytes NFC
 	if out, err := NormalizePassphrase(rawNFC516, true); err == nil || out != nil {
 		t.Fatalf("NFC >512 accepted (len=%d)", len(out))

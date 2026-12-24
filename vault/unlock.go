@@ -118,6 +118,11 @@ func Unlock(artifacts [2][]byte, passphrases [2][]byte) ([]byte, error) {
 }
 
 func unlockWith(artifacts [2][]byte, passphrases [2][]byte, derive kdfFunc) ([]byte, error) {
+	return unlockWithHooks(artifacts, passphrases, derive, nil)
+}
+
+func unlockWithHooks(artifacts [2][]byte, passphrases [2][]byte, derive kdfFunc, hooks *cryptoHooks) ([]byte, error) {
+	h := hooks.withDefaults()
 	a, b, err := parsePair(artifacts)
 	if err != nil {
 		return nil, err
@@ -144,17 +149,17 @@ func unlockWith(artifacts [2][]byte, passphrases [2][]byte, derive kdfFunc) ([]b
 		norm[i] = n
 	}
 
-	share1, err := unwrapShareNorm(a, norm[0], derive)
+	share1, err := unwrapShareNormWithOpen(a, norm[0], derive, h.open)
 	if err != nil {
 		return nil, err
 	}
 	defer zeroBytes(share1)
-	share2, err := unwrapShareNorm(b, norm[1], derive)
+	share2, err := unwrapShareNormWithOpen(b, norm[1], derive, h.open)
 	if err != nil {
 		return nil, err
 	}
 	defer zeroBytes(share2)
-	return combineAndDecrypt(a, share1, b, share2)
+	return combineAndDecryptWithOpen(a, share1, b, share2, h.open)
 }
 
 // UnlockWithPrompter performs the full unlock contract: strict structural
@@ -171,6 +176,11 @@ func UnlockWithPrompter(artifacts [2][]byte, ask func(memberIndex, attempt int) 
 }
 
 func unlockWithPrompter(artifacts [2][]byte, ask func(memberIndex, attempt int) ([]byte, error), derive kdfFunc) ([]byte, error) {
+	return unlockWithPrompterHooks(artifacts, ask, derive, nil)
+}
+
+func unlockWithPrompterHooks(artifacts [2][]byte, ask func(memberIndex, attempt int) ([]byte, error), derive kdfFunc, hooks *cryptoHooks) ([]byte, error) {
+	h := hooks.withDefaults()
 	a, b, err := parsePair(artifacts)
 	if err != nil {
 		return nil, err
@@ -209,7 +219,7 @@ func unlockWithPrompter(artifacts [2][]byte, ask func(memberIndex, attempt int) 
 			if normErr != nil {
 				return nil, normErr
 			}
-			share, unwrapErr := unwrapShareNorm(art, norm, derive)
+			share, unwrapErr := unwrapShareNormWithOpen(art, norm, derive, h.open)
 			zeroBytes(norm)
 			if unwrapErr == nil {
 				got = share
@@ -228,7 +238,7 @@ func unlockWithPrompter(artifacts [2][]byte, ask func(memberIndex, attempt int) 
 	if shares[0] == nil || shares[1] == nil {
 		return nil, ErrAuthentication
 	}
-	return combineAndDecrypt(arts[0], shares[0], arts[1], shares[1])
+	return combineAndDecryptWithOpen(arts[0], shares[0], arts[1], shares[1], h.open)
 }
 
 // ValidatePair performs the pre-prompt structural matching validation for two

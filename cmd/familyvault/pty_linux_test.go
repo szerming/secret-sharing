@@ -350,9 +350,7 @@ func createWithPasses(t *testing.T, args []string, opt procOpts, pass []string, 
 		p.expectPrompt(fmt.Sprintf(newPassphrasePrompt, member))
 		p.sendLine(passphrase)
 		p.expectPrompt(fmt.Sprintf(confirmPassphrasePrompt, member))
-		if len(passphrase) > 0 && len(passphrase) < 128 {
-			p.assertNoPassInTerminalOutput(passphrase)
-		}
+		p.assertNoPassInTerminalOutput(passphrase)
 		p.sendLine(passphrase)
 		if check != nil {
 			check(p)
@@ -400,17 +398,28 @@ func writeVecArtifacts(t *testing.T) [3]string {
 func TestCLICreatePipedSecretAndUnlockAllPairs(t *testing.T) {
 	secretText := []byte("small text secret\nsecond line, preserved exactly\n")
 	longPass := strings.Repeat("a", 512)
-	passes := []string{longPass, vecPass2, vecPass3}
+	// Member 2 uses 248 raw bytes that NFC-normalize to exactly 512 bytes
+	// (U+0344 expands to two combining marks), exercising the NFC boundary
+	// without a second expensive create.
+	longPassNFC := strings.Repeat(string([]byte{0xcd, 0x84}), 124)
+	normNFC, err := vault.NormalizePassphrase([]byte(longPassNFC), true)
+	if err != nil || len(normNFC) != 512 {
+		t.Fatalf("NFC 512 fixture: len=%d err=%v", len(normNFC), err)
+	}
+	defer clearSlice(normNFC)
+	normPass2 := string(normNFC)
+	passes := []string{longPass, longPassNFC, vecPass3}
 	outputs := tempThreeOutputs(t)
 
 	// Secret arrives on piped stdin while prompts use the controlling TTY; the
-	// first member passphrase is exactly 512 bytes (no truncation/alteration).
+	// first member passphrase is exactly 512 raw bytes and the second is 248
+	// raw bytes normalizing to 512 bytes (no truncation/alteration).
 	p := createWithPasses(t,
 		[]string{"create", "--secret", "-", "--out", outputs[0], "--out", outputs[1], "--out", outputs[2]},
 		procOpts{stdinData: secretText},
 		passes,
 		func(p *cliProc) {
-			if strings.Contains(p.ctlString(), longPass) {
+			if strings.Contains(p.ctlString(), longPass) || strings.Contains(p.ctlString(), longPassNFC) {
 				t.Fatal("512-byte passphrase appeared in terminal output")
 			}
 		},
@@ -457,9 +466,9 @@ func TestCLICreatePipedSecretAndUnlockAllPairs(t *testing.T) {
 		reversed bool
 		passes   []string
 	}{
-		{0, 1, false, []string{longPass, vecPass2}},
+		{0, 1, false, []string{longPass, normPass2}},
 		{0, 2, false, []string{longPass, vecPass3}},
-		{1, 2, true, []string{vecPass2, vecPass3}},
+		{1, 2, true, []string{normPass2, vecPass3}},
 	}
 	for _, spec := range pairSpecs {
 		args := []string{"unlock"}
@@ -479,7 +488,7 @@ func TestCLICreatePipedSecretAndUnlockAllPairs(t *testing.T) {
 		if up.stderr.String() != advisoryLine+"\n" {
 			t.Fatalf("unlock pair %d-%d stderr=%q", spec.i+1, spec.j+1, up.stderr.String())
 		}
-		if strings.Contains(up.ctlString(), longPass) || strings.Contains(up.ctlString(), vecPass2) || strings.Contains(up.ctlString(), vecPass3) {
+		if strings.Contains(up.ctlString(), longPass) || strings.Contains(up.ctlString(), longPassNFC) || strings.Contains(up.ctlString(), normPass2) || strings.Contains(up.ctlString(), vecPass3) {
 			t.Fatalf("unlock echoed passphrase on terminal: %q", up.ctlString())
 		}
 		up.assertEchoRestored()
@@ -561,14 +570,42 @@ func TestCLIUnlockFrozenBinaryAllPairs(t *testing.T) {
 	}
 }
 
+func readProcCmdlineEnv(t *testing.T, pid int) (string, string) {
+	t.Helper()
+	cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	if err != nil {
+		t.Fatalf("read proc cmdline: %v", err)
+	}
+	environ, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
+	if err != nil {
+		t.Fatalf("read proc environ: %v", err)
+	}
+	return string(cmdline), string(environ)
+}
+
 func TestCLIUnlockWrongPassphraseThreeAttempts(t *testing.T) {
 	paths := writeVecArtifacts(t)
 	p := startCLI(t, []string{"unlock", "--artifact", paths[0], "--artifact", paths[1]}, procOpts{})
 	wrong := "definitely wrong passphrase"
 	for attempt := 1; attempt <= 3; attempt++ {
 		p.expectPrompt(fmt.Sprintf("Passphrase for member 1 (attempt %d of 3): ", attempt))
+		if attempt == 1 {
+			cmdline, environ := readProcCmdlineEnv(t, p.cmd.Process.Pid)
+			if strings.Contains(cmdline, "passphrase") || strings.Contains(environ, "passphrase") {
+				t.Fatalf("passphrase flag/env present in process metadata")
+			}
+		}
 		p.sendLine(wrong)
 		p.assertNoPassInTerminalOutput(wrong)
+		if attempt == 1 {
+			// Wait for the retry prompt, then confirm the entered passphrase is
+			// not present in argv/environ.
+			p.expectPrompt("Passphrase for member 1 (attempt 2 of 3): ")
+			cmdline, environ := readProcCmdlineEnv(t, p.cmd.Process.Pid)
+			if strings.Contains(cmdline, wrong) || strings.Contains(environ, wrong) {
+				t.Fatal("entered passphrase appeared in argv/environ")
+			}
+		}
 	}
 	code := p.waitExit(15 * time.Second)
 	if code != 1 {
@@ -807,6 +844,23 @@ func TestCLICreatePTYConfirmationMismatchAndPolicy(t *testing.T) {
 		t.Fatalf("create 513 truncated/continued/echoed: %q", lp.ctlString())
 	}
 	lp.assertEchoRestored()
+
+	// 249 raw bytes whose NFC normalization is exactly 513 bytes must be
+	// rejected as over the 512-byte normalized cap, never truncated.
+	nfcOver := strings.Repeat(string([]byte{0xcd, 0x84}), 124) + "a"
+	np := startCLI(t, args, procOpts{})
+	np.expectPrompt("New passphrase for member 1: ")
+	np.sendLine(nfcOver)
+	np.expectPrompt("Confirm passphrase for member 1: ")
+	np.sendLine(nfcOver)
+	code = np.waitExit(10 * time.Second)
+	if code != 1 || np.stdout.Len() != 0 || !strings.Contains(np.stderr.String(), "512") {
+		t.Fatalf("create NFC 513 exit=%d stdout=%q stderr=%q", code, np.stdout.String(), np.stderr.String())
+	}
+	if strings.Contains(np.ctlString(), "member 2") || strings.Contains(np.ctlString(), nfcOver) {
+		t.Fatalf("create NFC 513 truncated/continued/echoed: %q", np.ctlString())
+	}
+	np.assertEchoRestored()
 }
 
 func TestCLIBinaryVersionHelpUsageAndExistingOutput(t *testing.T) {
@@ -1115,6 +1169,60 @@ func TestCLISelfTestPTYPassAndFailReporting(t *testing.T) {
 		t.Fatal("selftest fail leaked passphrase or secret")
 	}
 	wp.assertEchoRestored()
+}
+
+func TestCLIUnlockPTYControlCharactersRejectedNotAltered(t *testing.T) {
+	paths := writeVecArtifacts(t)
+	cases := []struct {
+		name string
+		pass string
+	}{
+		{"nul", "correct horse\x00battery staple one"},
+		{"backspace", "correct horse\x08battery staple one"},
+		{"del", "correct horse\x7fbattery staple one"},
+		{"tab", "correct horse\tbattery staple one"},
+		{"c1", "correct horse\u0085battery staple one"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := startCLI(t, []string{"unlock", "--artifact", paths[0], "--artifact", paths[1]}, procOpts{})
+			p.expectPrompt("Passphrase for member 1 (attempt 1 of 3): ")
+			p.sendLine(tc.pass)
+			code := p.waitExit(10 * time.Second)
+			if code != 1 {
+				t.Fatalf("control char exit=%d want 1 stderr=%q", code, p.stderr.String())
+			}
+			if p.stdout.Len() != 0 {
+				t.Fatalf("stdout non-empty: %x", p.stdout.Bytes())
+			}
+			if !strings.Contains(p.stderr.String(), "control character") {
+				t.Fatalf("control char stderr=%q", p.stderr.String())
+			}
+			if strings.Contains(p.ctlString(), "attempt 2") {
+				t.Fatalf("control char passphrase retried: %q", p.ctlString())
+			}
+			p.assertEchoRestored()
+		})
+	}
+}
+
+func TestCLIUnlockNFC513RejectedNotTruncated(t *testing.T) {
+	paths := writeVecArtifacts(t)
+	p := startCLI(t, []string{"unlock", "--artifact", paths[0], "--artifact", paths[1]}, procOpts{})
+	p.expectPrompt("Passphrase for member 1 (attempt 1 of 3): ")
+	nfcOver := strings.Repeat(string([]byte{0xcd, 0x84}), 124) + "a"
+	p.sendLine(nfcOver)
+	code := p.waitExit(10 * time.Second)
+	if code != 1 || p.stdout.Len() != 0 {
+		t.Fatalf("NFC 513 exit=%d stdout=%x stderr=%q", code, p.stdout.Bytes(), p.stderr.String())
+	}
+	if !strings.Contains(p.stderr.String(), "512") || strings.Contains(p.stderr.String(), genericAuthText) {
+		t.Fatalf("NFC 513 stderr=%q", p.stderr.String())
+	}
+	if strings.Contains(p.ctlString(), "attempt 2") {
+		t.Fatalf("NFC 513 retried: %q", p.ctlString())
+	}
+	p.assertEchoRestored()
 }
 
 func TestCLIUnlockSIGINTRestoresTerminal(t *testing.T) {

@@ -19,7 +19,11 @@ func Create(secret []byte, passphrases [3][]byte) ([3][]byte, error) {
 
 // createWith is the unexported randomness/KDF seam used by tests. Production
 // callers always reach it through Create with crypto/rand.Reader and scrypt.
-func createWith(secret []byte, passphrases [3][]byte, rng io.Reader, derive kdfFunc) (out [3][]byte, retErr error) {
+func createWith(secret []byte, passphrases [3][]byte, rng io.Reader, derive kdfFunc) ([3][]byte, error) {
+	return createWithHooks(secret, passphrases, rng, derive, nil)
+}
+
+func createWithHooks(secret []byte, passphrases [3][]byte, rng io.Reader, derive kdfFunc, hooks *cryptoHooks) (out [3][]byte, retErr error) {
 	if len(secret) < 1 || len(secret) > MaxSecretBytes {
 		return out, fmt.Errorf("%w: secret must be 1..%d bytes", ErrUsage, MaxSecretBytes)
 	}
@@ -57,7 +61,7 @@ func createWith(secret []byte, passphrases [3][]byte, rng io.Reader, derive kdfF
 	if err := readRandom(rng, vaultID[:]); err != nil {
 		return out, err
 	}
-	arts, err := buildArtifacts(secretCopy, norm, vaultID, 1, rng, derive)
+	arts, err := buildArtifactsWithHooks(secretCopy, norm, vaultID, 1, rng, derive, hooks)
 	if err != nil {
 		return out, err
 	}

@@ -27,7 +27,12 @@ func SelfTest(artifacts [3][]byte, passphrases [3][]byte) (SelfTestResult, error
 	return selfTestWith(artifacts, passphrases, deriveWrappingKey)
 }
 
-func selfTestWith(artifacts [3][]byte, passphrases [3][]byte, derive kdfFunc) (result SelfTestResult, retErr error) {
+func selfTestWith(artifacts [3][]byte, passphrases [3][]byte, derive kdfFunc) (SelfTestResult, error) {
+	return selfTestWithHooks(artifacts, passphrases, derive, nil)
+}
+
+func selfTestWithHooks(artifacts [3][]byte, passphrases [3][]byte, derive kdfFunc, hooks *cryptoHooks) (result SelfTestResult, retErr error) {
+	h := hooks.withDefaults()
 	if derive == nil {
 		return result, fmt.Errorf("%w: key derivation function is nil", ErrUsage)
 	}
@@ -93,7 +98,7 @@ func selfTestWith(artifacts [3][]byte, passphrases [3][]byte, derive kdfFunc) (r
 
 	var unwrapped [3]bool
 	for i := 0; i < 3; i++ {
-		share, err := unwrapShareNorm(arts[i], norm[i], derive)
+		share, err := unwrapShareNormWithOpen(arts[i], norm[i], derive, h.open)
 		zeroBytes(norm[i])
 		norm[i] = nil
 		if err != nil {
@@ -114,7 +119,7 @@ func selfTestWith(artifacts [3][]byte, passphrases [3][]byte, derive kdfFunc) (r
 		if !unwrapped[i] || !unwrapped[j] {
 			continue
 		}
-		pt, err := combineAndDecrypt(arts[i], shares[i], arts[j], shares[j])
+		pt, err := combineAndDecryptWithOpen(arts[i], shares[i], arts[j], shares[j], h.open)
 		if err != nil {
 			if errors.Is(err, ErrAuthentication) {
 				continue

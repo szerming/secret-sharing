@@ -39,6 +39,9 @@ func TestTamperMatrixAndPairMatching(t *testing.T) {
 			"malformed JSON",
 			[2][]byte{arts[0], []byte(`{"format":"family-vault-member/v1"`)},
 		},
+		{"member_index out of range", [2][]byte{arts[0], bytes.Replace(arts[1], []byte(`"member_index":2`), []byte(`"member_index":4`), 1)}},
+		{"truncated field boundary", [2][]byte{arts[0], arts[1][:len(arts[1])-20]}},
+		{"empty file", [2][]byte{arts[0], {}}},
 	}
 	for _, tc := range structuralCases {
 		t.Run("structural/"+tc.name, func(t *testing.T) {
@@ -120,6 +123,33 @@ func TestTamperMatrixAndPairMatching(t *testing.T) {
 				return [2][]byte{mustMarshalArtifact(t, a), mustMarshalArtifact(t, b)}
 			}(),
 		},
+		{
+			"swapped salts",
+			func() [2][]byte {
+				a := mustParseArtifact(t, arts[0])
+				b := mustParseArtifact(t, arts[1])
+				a.MemberShare.Salt, b.MemberShare.Salt = b.MemberShare.Salt, a.MemberShare.Salt
+				return [2][]byte{mustMarshalArtifact(t, a), mustMarshalArtifact(t, b)}
+			}(),
+		},
+		{
+			"swapped share nonces",
+			func() [2][]byte {
+				a := mustParseArtifact(t, arts[0])
+				b := mustParseArtifact(t, arts[1])
+				a.MemberShare.Nonce, b.MemberShare.Nonce = b.MemberShare.Nonce, a.MemberShare.Nonce
+				return [2][]byte{mustMarshalArtifact(t, a), mustMarshalArtifact(t, b)}
+			}(),
+		},
+		{
+			"swapped full member_share",
+			func() [2][]byte {
+				a := mustParseArtifact(t, arts[0])
+				b := mustParseArtifact(t, arts[1])
+				a.MemberShare, b.MemberShare = b.MemberShare, a.MemberShare
+				return [2][]byte{mustMarshalArtifact(t, a), mustMarshalArtifact(t, b)}
+			}(),
+		},
 	}
 	for _, tc := range authCases {
 		t.Run("auth/"+tc.name, func(t *testing.T) {
@@ -153,6 +183,26 @@ func TestTamperMatrixAndPairMatching(t *testing.T) {
 	if got != nil {
 		t.Fatal("cross-vault pair returned plaintext")
 	}
+
+	// Sibling rotations/forks at the same generation sharing vault_id/indices
+	// but with different fresh payload material must fail structurally when
+	// mixed, both for unlock pairs and selftest triples.
+	forkA := fastArtifactsAtGen(t, secret, passes, vid, 2, patternBytes(512))
+	forkB := fastArtifactsAtGen(t, secret, passes, vid, 2, shiftedPatternBytes(512, 99))
+	got, err = unlockWith([2][]byte{forkA[0], forkB[1]}, [2][]byte{passes[0], passes[1]}, fastKDF)
+	assertErrIs(t, err, ErrStructural)
+	if got != nil {
+		t.Fatal("fork-mixed pair returned plaintext")
+	}
+	capture, kdf := newCapturingKDF(fastKDF)
+	_, err = selfTestWith([3][]byte{forkA[0], forkB[1], forkB[2]}, passes, kdf)
+	assertErrIs(t, err, ErrStructural)
+	capture.assertNoCalls(t)
+	got, err = unlockWith([2][]byte{forkA[0], forkA[1]}, [2][]byte{passes[0], passes[1]}, fastKDF)
+	if err != nil || !bytes.Equal(got, secret) {
+		t.Fatalf("fork A pair failed: %v", err)
+	}
+	zeroBytes(got)
 
 	// A single artifact yields one 33-byte share only; it cannot be combined
 	// to a DEK without a second distinct valid share.

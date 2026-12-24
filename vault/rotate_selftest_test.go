@@ -3,6 +3,7 @@ package vault
 import (
 	"bytes"
 	"errors"
+	"io"
 	"testing"
 )
 
@@ -386,9 +387,11 @@ func TestRotateGenerationBoundsAndVerificationFailure(t *testing.T) {
 	// phrases, and leaves old artifacts untouched.
 	oldCopies := [3][]byte{cloneBytes(arts[0]), cloneBytes(arts[1]), cloneBytes(arts[2])}
 	// Rotation build draws after old recovery: DEK(32), payload nonce(12),
-	// coeff(32), then salt/nonce per member (28 each), total 160 bytes.
-	rngDrawStarts := []int{0, 32, 44, 76, 92, 104, 120, 132, 148}
-	for _, limit := range rngDrawStarts {
+	// coeff(32), then salt/nonce per member (28 each), total 160 bytes across
+	// 9 draw sites. Exercise failure/short read at every byte boundary for both
+	// the direct and prompter rotation paths.
+	const totalRotateDrawBytes = 32 + 12 + 32 + 3*(16 + 12)
+	for limit := 0; limit < totalRotateDrawBytes; limit++ {
 		capture, kdf = newCapturingKDF(fastKDF)
 		out, err = rotateWith(firstTwo(arts), [2][]byte{passes[0], passes[1]}, newPasses, &failAfterReader{limit: limit, err: errors.New("rotate rng")}, kdf)
 		assertErrIs(t, err, ErrIO)
@@ -399,6 +402,35 @@ func TestRotateGenerationBoundsAndVerificationFailure(t *testing.T) {
 			if !bytes.Equal(arts[i], oldCopies[i]) {
 				t.Fatalf("rotate rng failure at %d modified old artifact %d", limit, i+1)
 			}
+		}
+		capture.assertAllZero(t)
+	}
+	for limit := 0; limit < totalRotateDrawBytes; limit++ {
+		capture, kdf = newCapturingKDF(fastKDF)
+		var raws [][]byte
+		out, err = rotatePrompterWith(firstTwo(arts),
+			func(memberIndex, attempt int) ([]byte, error) {
+				raw := cloneBytes(passes[memberIndex-1])
+				raws = append(raws, raw)
+				return raw, nil
+			},
+			func(memberIndex int) ([]byte, error) {
+				raw := cloneBytes(newPasses[memberIndex-1])
+				raws = append(raws, raw)
+				return raw, nil
+			},
+			&failAfterReader{limit: limit, err: io.ErrUnexpectedEOF}, kdf)
+		assertErrIs(t, err, ErrIO)
+		if !artifactsZero(out) {
+			t.Fatalf("rotate prompter rng failure at %d returned artifacts", limit)
+		}
+		for i := 0; i < 3; i++ {
+			if !bytes.Equal(arts[i], oldCopies[i]) {
+				t.Fatalf("rotate prompter rng failure at %d modified old artifact %d", limit, i+1)
+			}
+		}
+		for _, raw := range raws {
+			assertAllZeroSlice(t, raw)
 		}
 		capture.assertAllZero(t)
 	}
@@ -475,12 +507,17 @@ func TestRotateFaultInjectionAEADAndKDF(t *testing.T) {
 		out, err := rotateWithHooks(firstTwo(arts), oldPairPasses, newPasses, bytes.NewReader(shiftedPatternBytes(512, 23)), kdf, &cryptoHooks{
 			open: func(key, nonce, ciphertext, aad []byte) ([]byte, error) {
 				openCalls++
-				return nil, sentinel
+				// Calls 1..3 are old-secret share/share/payload recovery; fail
+				// the first pre-write verification open.
+				if openCalls > 3 {
+					return nil, sentinel
+				}
+				return openAESGCM(key, nonce, ciphertext, aad)
 			},
 		})
 		assertErrIs(t, err, ErrVerify)
-		if openCalls == 0 {
-			t.Fatal("pre-write verification did not call injected open")
+		if openCalls != 4 {
+			t.Fatalf("openCalls=%d, want 4 (old recovery + first verify open)", openCalls)
 		}
 		checkClean(t, out)
 		capture.assertAllZero(t)

@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"format\":\"family-vault-member/v1\",\"vault_id\":\"AAECAwQFBgcICQoLDA0ODw\",\"generation\":1,\"member_index\":1,\"payload\":{\"nonce\":\"EBESExQVFhcYGRob\",\"ciphertext\":\"ff-aVwvJMEwq4c5tFukRdsb7pnfbzLcG\"},\"member_share\":{\"salt\":\"ICEiIyQlJicoKSorLC0uLw\",\"nonce\":\"MDEyMzQ1Njc4OTo7\",\"wrapped\":\"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw\"}}\n")

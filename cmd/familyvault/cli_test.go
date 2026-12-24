@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"familyvault/internal/termui"
+	"familyvault/vault"
 )
 
 const testVecArtifact1 = `{"format":"family-vault-member/v1","vault_id":"AAECAwQFBgcICQoLDA0ODw","generation":1,"member_index":1,"payload":{"nonce":"EBESExQVFhcYGRob","ciphertext":"ff-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"},"member_share":{"salt":"ICEiIyQlJicoKSorLC0uLw","nonce":"MDEyMzQ1Njc4OTo7","wrapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw"}}`
@@ -148,6 +149,11 @@ func TestUsageErrorsBeforePrompt(t *testing.T) {
 		{"rotate", "--artifact", "a", "--artifact", "b", "--out", "x", "--out", "y"},
 		{"selftest"},
 		{"selftest", "--artifact", "a", "--artifact", "b"},
+		{"create", "--secret", secret, "--passphrase", "x"},
+		{"create", "--secret", secret, "--passphrase-file", "x"},
+		{"create", "--secret", secret, "--config", "x"},
+		{"create", "--secret", secret, "--stdout-file", "x"},
+		{"unlock", "--artifact", "a", "--artifact", "b", "--verbose-secret"},
 	}
 	for _, args := range cases {
 		called := false
@@ -189,6 +195,32 @@ func TestCreateOutputPrecheckBeforePrompt(t *testing.T) {
 	code, out, errOut = runInProcess(t, []string{"create", "--secret", secret, "--out", o1, "--out", o2, "--out", missing}, noPromptOpener(&called), false)
 	if code != 1 || called || out != "" || !strings.Contains(errOut, "parent") {
 		t.Fatalf("missing parent: code=%d called=%v stdout=%q stderr=%q", code, called, out, errOut)
+	}
+
+	// Existing symlink (including dangling) is refused before prompting and
+	// leaves its target untouched.
+	target := filepath.Join(dir, "target")
+	writeFile(t, target, "keep-target")
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	called = false
+	code, out, errOut = runInProcess(t, []string{"create", "--secret", secret, "--out", link, "--out", o2, "--out", o3}, noPromptOpener(&called), false)
+	if code != 1 || called || out != "" || !strings.Contains(errOut, "already exists") {
+		t.Fatalf("symlink output: code=%d called=%v stdout=%q stderr=%q", code, called, out, errOut)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "keep-target" {
+		t.Fatalf("symlink target changed: %q err=%v", got, err)
+	}
+	dangling := filepath.Join(dir, "dangling")
+	if err := os.Symlink(filepath.Join(dir, "no-target"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	called = false
+	code, out, errOut = runInProcess(t, []string{"create", "--secret", secret, "--out", o1, "--out", dangling, "--out", o3}, noPromptOpener(&called), false)
+	if code != 1 || called || out != "" || !strings.Contains(errOut, "already exists") {
+		t.Fatalf("dangling symlink output: code=%d called=%v stdout=%q stderr=%q", code, called, out, errOut)
 	}
 
 	// Secret read failure also happens before prompting.
@@ -281,6 +313,8 @@ func TestUnlockStructuralErrorsBeforePrompt(t *testing.T) {
 	writeFile(t, mismatchVault, strings.Replace(testVecArtifact2, `"AAECAwQFBgcICQoLDA0ODw"`, `"AQIDBAUGBwgJCgsMDQ4PEA"`, 1))
 	mismatchPayload := filepath.Join(dir, "mismatchPayload.json")
 	writeFile(t, mismatchPayload, strings.Replace(testVecArtifact2, `"ciphertext":"ff-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"`, `"ciphertext":"gf-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"`, 1))
+	mismatchGen := filepath.Join(dir, "mismatchGen.json")
+	writeFile(t, mismatchGen, strings.Replace(testVecArtifact2, `"generation":1`, `"generation":2`, 1))
 
 	cases := []struct {
 		name string
@@ -291,6 +325,7 @@ func TestUnlockStructuralErrorsBeforePrompt(t *testing.T) {
 		{"duplicate index same file", []string{"unlock", "--artifact", a1, "--artifact", a1}, "duplicate member_index"},
 		{"duplicate index different path", []string{"unlock", "--artifact", a1, "--artifact", dupIdx}, "duplicate member_index"},
 		{"vault mismatch", []string{"unlock", "--artifact", a1, "--artifact", mismatchVault}, "vault_id mismatch"},
+		{"generation mismatch", []string{"unlock", "--artifact", a1, "--artifact", mismatchGen}, "generation mismatch"},
 		{"payload mismatch", []string{"unlock", "--artifact", a1, "--artifact", mismatchPayload}, "payload ciphertext mismatch"},
 		{"missing file", []string{"unlock", "--artifact", a1, "--artifact", filepath.Join(dir, "missing")}, "artifact 2"},
 		{"directory artifact", []string{"unlock", "--artifact", a1, "--artifact", dir}, "artifact 2"},
@@ -892,4 +927,370 @@ func TestGenericAuthConstantMatchesCore(t *testing.T) {
 	if !strings.Contains(fmt.Sprint(genericAuthText), "unable to decrypt") {
 		t.Fatal("unexpected generic auth text")
 	}
+}
+
+
+// capturingWriter aliases the slice passed to Write so tests can assert the
+// CLI clears owned secret buffers after returning, while also recording a copy
+// of the emitted bytes.
+type capturingWriter struct {
+	written []byte
+	alias   [][]byte
+	fail    bool
+}
+
+func (w *capturingWriter) Write(p []byte) (int, error) {
+	w.written = append(w.written, p...)
+	w.alias = append(w.alias, p)
+	if w.fail {
+		return 0, errors.New("broken pipe")
+	}
+	return len(p), nil
+}
+
+func (w *capturingWriter) assertAliasesCleared(t *testing.T) {
+	t.Helper()
+	for _, p := range w.alias {
+		for i, b := range p {
+			if b != 0 {
+				t.Fatalf("secret stdout buffer byte %d not cleared", i)
+			}
+		}
+	}
+}
+
+func TestCLIUnlockClearsSecretBufferAfterSuccessAndFailure(t *testing.T) {
+	dir := t.TempDir()
+	a1 := filepath.Join(dir, "a1.json")
+	a2 := filepath.Join(dir, "a2.json")
+	writeFile(t, a1, testVecArtifact1)
+	writeFile(t, a2, testVecArtifact2)
+	for _, fail := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fail=%v", fail), func(t *testing.T) {
+			fp := newFakePrompter(
+				"correct horse battery staple one",
+				"correct horse battery staple two",
+			)
+			w := &capturingWriter{fail: fail}
+			var stderr bytes.Buffer
+			code := run([]string{"unlock", "--artifact", a1, "--artifact", a2}, os.Stdin, w, &stderr, false, func() (termui.Prompter, error) { return fp, nil })
+			if fail {
+				if code != 1 || !strings.Contains(stderr.String(), "write secret to stdout") {
+					t.Fatalf("fail exit=%d stderr=%q", code, stderr.String())
+				}
+			} else {
+				if code != 0 || stderr.String() != advisoryLine+"\n" {
+					t.Fatalf("success exit=%d stderr=%q", code, stderr.String())
+				}
+				if !bytes.Equal(w.written, []byte{0x00, 0x01, 0x02, 'A', 'B', 0x00, 0x0a, 0xff}) {
+					t.Fatalf("secret stdout=%x", w.written)
+				}
+			}
+			fp.assertReturnedCleared(t)
+			w.assertAliasesCleared(t)
+		})
+	}
+}
+
+func TestCLIUnlockPayloadTamperGenericAuthZeroStdout(t *testing.T) {
+	dir := t.TempDir()
+	a1 := filepath.Join(dir, "a1.json")
+	tamper1 := strings.Replace(testVecArtifact1, `"ciphertext":"ff-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"`, `"ciphertext":"gf-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"`, 1)
+	tamper2 := strings.Replace(testVecArtifact2, `"ciphertext":"ff-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"`, `"ciphertext":"gf-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"`, 1)
+	a2 := filepath.Join(dir, "a2.json")
+	writeFile(t, a1, tamper1)
+	writeFile(t, a2, tamper2)
+	fp := newFakePrompter(string(vecPass1), string(vecPass2))
+	var out, errBuf bytes.Buffer
+	code := run([]string{"unlock", "--artifact", a1, "--artifact", a2}, os.Stdin, &out, &errBuf, false, func() (termui.Prompter, error) { return fp, nil })
+	if code != 1 || out.Len() != 0 {
+		t.Fatalf("payload tamper exit=%d stdout=%q stderr=%q", code, out.String(), errBuf.String())
+	}
+	if errBuf.String() != genericAuthText+"\n" {
+		t.Fatalf("payload tamper stderr=%q want generic auth", errBuf.String())
+	}
+	fp.assertReturnedCleared(t)
+}
+
+func TestCLIMalformedArtifactCorpusRejectedBeforePrompt(t *testing.T) {
+	dir := t.TempDir()
+	valid := filepath.Join(dir, "valid.json")
+	writeFile(t, valid, testVecArtifact2)
+	base := testVecArtifact1
+	replace := func(old, new string) []byte {
+		if !strings.Contains(base, old) {
+			t.Fatalf("test setup: %q missing", old)
+		}
+		return []byte(strings.Replace(base, old, new, 1))
+	}
+	invalidUTF8 := []byte(strings.Replace(base, "family-vault-member", "family\xff-vault-member", 1))
+	// Base64url encoding of 1,048,593 zero bytes (ciphertext max + 1) for the
+	// too-long ciphertext CLI corpus case.
+	tooLongCT := []byte(fmt.Sprintf(`{"format":"family-vault-member/v1","vault_id":"AAECAwQFBgcICQoLDA0ODw","generation":1,"member_index":1,"payload":{"nonce":"EBESExQVFhcYGRob","ciphertext":"%s"},"member_share":{"salt":"ICEiIyQlJicoKSorLC0uLw","nonce":"MDEyMzQ1Njc4OTo7","wrapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw"}}`, strings.Repeat("A", (1_048_593*4+2)/3)))
+	variants := []struct {
+		name string
+		data []byte
+	}{
+		{"empty", nil},
+		{"null", []byte("null")},
+		{"array", []byte("[]")},
+		{"truncated", []byte(base[:len(base)-1])},
+		{"trailing garbage", append([]byte(base), 'x')},
+		{"trailing newline", append([]byte(base), '\n')},
+		{"trailing space", append([]byte(base), ' ')},
+		{"invalid utf8", invalidUTF8},
+		{"duplicate top escaped", replace(`{"format":"family-vault-member/v1"`, `{"format":"family-vault-member/v1","\u0066ormat":"family-vault-member/v1"`)},
+		{"duplicate nested nonce escaped", replace(`"nonce":"EBESExQVFhcYGRob"`, `"nonce":"EBESExQVFhcYGRob","\u006eonce":"EBESExQVFhcYGRob"`)},
+		{"duplicate share salt escaped", replace(`"salt":"ICEiIyQlJicoKSorLC0uLw"`, `"salt":"ICEiIyQlJicoKSorLC0uLw","\u0073alt":"ICEiIyQlJicoKSorLC0uLw"`)},
+		{"unknown field", replace(`"generation":1`, `"extra":1,"generation":1`)},
+		{"unknown payload field", replace(`"nonce":"EBESExQVFhcYGRob"`, `"kdf":1,"nonce":"EBESExQVFhcYGRob"`)},
+		{"missing vault_id", replace(`"vault_id":"AAECAwQFBgcICQoLDA0ODw",`, ``)},
+		{"missing wrapped", replace(`"wrapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw"`, ``)},
+		{"null format", replace(`"format":"family-vault-member/v1"`, `"format":null`)},
+		{"null generation", replace(`"generation":1`, `"generation":null`)},
+		{"null payload", replace(`"payload":{"nonce":"EBESExQVFhcYGRob","ciphertext":"ff-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"}`, `"payload":null`)},
+		{"null wrapped", replace(`"wrapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw"`, `"wrapped":null`)},
+		{"wrong type format", replace(`"format":"family-vault-member/v1"`, `"format":1`)},
+		{"wrong type generation bool", replace(`"generation":1`, `"generation":true`)},
+		{"wrong type member_index string", replace(`"member_index":1`, `"member_index":"1"`)},
+		{"wrong type ciphertext array", replace(`"ciphertext":"ff-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"`, `"ciphertext":[]`)},
+		{"padded vault_id", replace(`"vault_id":"AAECAwQFBgcICQoLDA0ODw"`, `"vault_id":"AAECAwQFBgcICQoLDA0ODw=="`)},
+		{"noncanonical vault_id", replace(`"vault_id":"AAECAwQFBgcICQoLDA0ODw"`, `"vault_id":"AAECAwQFBgcICQoLDA0ODx"`)},
+		{"standard alphabet ciphertext", replace(`ff-aVwvJMEwq4c5tFukRdsb7pnfbzLcG`, `ff+aVwvJMEwq4c5tFukRdsb7pnfbzLcG`)},
+		{"slash alphabet wrapped", replace(`"wrapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw"`, `"wrapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG/Xze3muYaNsOS-Rw"`)},
+		{"wrong wrapped length", replace(`"wrapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw"`, `"wrapped":"AAAA"`)},
+		{"generation zero", replace(`"generation":1`, `"generation":0`)},
+		{"generation negative", replace(`"generation":1`, `"generation":-1`)},
+		{"generation leading zero", replace(`"generation":1`, `"generation":01`)},
+		{"generation fraction", replace(`"generation":1`, `"generation":1.0`)},
+		{"generation exponent", replace(`"generation":1`, `"generation":1e0`)},
+		{"generation overflow", replace(`"generation":1`, `"generation":18446744073709551616`)},
+		{"generation string", replace(`"generation":1`, `"generation":"1"`)},
+		{"index zero", replace(`"member_index":1`, `"member_index":0`)},
+		{"index four", replace(`"member_index":1`, `"member_index":4`)},
+		{"unsupported v2", replace(`family-vault-member/v1`, `family-vault-member/v2`)},
+		{"ciphertext too long", tooLongCT},
+		{"oversize 2MiB+1", bytes.Repeat([]byte(" "), 2<<20+1)},
+	}
+	for _, tc := range variants {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := filepath.Join(dir, "bad.json")
+			if err := os.WriteFile(bad, tc.data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			called := false
+			code, out, errOut := runInProcess(t, []string{"unlock", "--artifact", valid, "--artifact", bad}, noPromptOpener(&called), false)
+			if code != 1 || called || out != "" {
+				t.Fatalf("malformed CLI: code=%d prompted=%v stdout=%q stderr=%q", code, called, out, errOut)
+			}
+			if errOut == "" || strings.Contains(errOut, "correct horse") {
+				t.Fatalf("bad stderr: %q", errOut)
+			}
+		})
+	}
+}
+
+func TestPartialSetSemanticsMissingThirdAndForkMix(t *testing.T) {
+	dir := t.TempDir()
+	paths := [3]string{
+		filepath.Join(dir, "a1.json"),
+		filepath.Join(dir, "a2.json"),
+		filepath.Join(dir, "a3.json"),
+	}
+	for i, content := range []string{testVecArtifact1, testVecArtifact2, testVecArtifact3} {
+		writeFile(t, paths[i], content)
+	}
+	// Missing expected third path: selftest errors nonzero before prompting,
+	// never silently accepts a two-file set as complete.
+	missing := filepath.Join(dir, "missing-third.json")
+	called := false
+	code, out, errOut := runInProcess(t, []string{"selftest", "--artifact", paths[0], "--artifact", paths[1], "--artifact", missing}, noPromptOpener(&called), false)
+	if code != 1 || called || out != "" || !strings.Contains(errOut, "artifact 3") {
+		t.Fatalf("missing third selftest: code=%d called=%v stdout=%q stderr=%q", code, called, out, errOut)
+	}
+
+	// Mixed/fork set: artifact 1 from set A and artifacts 2/3 from a fork with
+	// different payload ciphertext fails structurally before prompting.
+	fork2 := filepath.Join(dir, "fork2.json")
+	fork3 := filepath.Join(dir, "fork3.json")
+	writeFile(t, fork2, strings.Replace(testVecArtifact2, `"ciphertext":"ff-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"`, `"ciphertext":"gf-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"`, 1))
+	writeFile(t, fork3, strings.Replace(testVecArtifact3, `"ciphertext":"ff-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"`, `"ciphertext":"gf-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"`, 1))
+	called = false
+	code, out, errOut = runInProcess(t, []string{"selftest", "--artifact", paths[0], "--artifact", fork2, "--artifact", fork3}, noPromptOpener(&called), false)
+	if code != 1 || called || out != "" || !strings.Contains(errOut, "payload ciphertext mismatch") {
+		t.Fatalf("fork mix selftest: code=%d called=%v stdout=%q stderr=%q", code, called, out, errOut)
+	}
+	// Two completed files are a valid threshold pair and unlock the exact
+	// secret even though the expected third path is absent.
+	fp := newFakePrompter(string(vecPass1), string(vecPass2))
+	code, out, errOut = runInProcess(t, []string{"unlock", "--artifact", paths[0], "--artifact", paths[1]}, func() (termui.Prompter, error) { return fp, nil }, false)
+	wantSecret := string([]byte{0x00, 0x01, 0x02, 'A', 'B', 0x00, 0x0a, 0xff})
+	if code != 0 || out != wantSecret || errOut != advisoryLine+"\n" {
+		t.Fatalf("partial pair unlock: code=%d stdout=%x stderr=%q", code, out, errOut)
+	}
+}
+
+func TestCLICoreFailureLeavesZeroFilesStdoutAndClearsBuffers(t *testing.T) {
+	t.Run("create core error", func(t *testing.T) {
+		dir := t.TempDir()
+		secretPath := filepath.Join(dir, "secret")
+		writeFile(t, secretPath, "secret bytes")
+		outputs := [3]string{
+			filepath.Join(dir, "o1.json"),
+			filepath.Join(dir, "o2.json"),
+			filepath.Join(dir, "o3.json"),
+		}
+		fp := newFakePrompter(string(vecPass1), string(vecPass1), string(vecPass2), string(vecPass2), string(vecPass3), string(vecPass3))
+		var capturedSecret []byte
+		var capturedPasses [3][]byte
+		ops := defaultCoreOps()
+		ops.create = func(secret []byte, passphrases [3][]byte) ([3][]byte, error) {
+			capturedSecret = secret
+			capturedPasses = passphrases
+			return [3][]byte{}, fmt.Errorf("%w: random source failed", vault.ErrIO)
+		}
+		var out, errBuf bytes.Buffer
+		code := runWithOps([]string{"create", "--secret", secretPath, "--out", outputs[0], "--out", outputs[1], "--out", outputs[2]}, os.Stdin, &out, &errBuf, false, func() (termui.Prompter, error) { return fp, nil }, ops)
+		if code != 1 || out.Len() != 0 || !strings.Contains(errBuf.String(), "random source failed") {
+			t.Fatalf("create core error: code=%d stdout=%q stderr=%q", code, out.String(), errBuf.String())
+		}
+		if strings.Contains(errBuf.String(), string(vecPass1)) || strings.Contains(errBuf.String(), "secret bytes") {
+			t.Fatalf("leaked secret/passphrase: %q", errBuf.String())
+		}
+		for _, p := range outputs {
+			if _, err := os.Lstat(p); !os.IsNotExist(err) {
+				t.Fatalf("output created on core error: %s", p)
+			}
+		}
+		assertNoFamilyvaultTemps(t, dir)
+		fp.assertReturnedCleared(t)
+		for i, b := range capturedSecret {
+			if b != 0 {
+				t.Fatalf("CLI secret buffer byte %d not cleared after core error", i)
+			}
+		}
+		for i := range capturedPasses {
+			for j, b := range capturedPasses[i] {
+				if b != 0 {
+					t.Fatalf("CLI passphrase %d byte %d not cleared after core error", i+1, j)
+				}
+			}
+		}
+	})
+
+	t.Run("rotate core error after prompts", func(t *testing.T) {
+		oldPaths, oldBytes := writeTestArtifacts(t)
+		dir := t.TempDir()
+		outputs := threePathsFor(dir)
+		newPass := []string{
+			"fresh correct horse battery one",
+			"fresh correct horse battery two",
+			"fresh correct horse battery three",
+		}
+		fp := newFakePrompter(
+			string(vecPass1), string(vecPass2),
+			newPass[0], newPass[0],
+			newPass[1], newPass[1],
+			newPass[2], newPass[2],
+		)
+		var capturedOld [2][]byte
+		ops := defaultCoreOps()
+		ops.rotate = func(oldArtifacts [2][]byte,
+			askOld func(memberIndex, attempt int) ([]byte, error),
+			askNew func(memberIndex int) ([]byte, error)) ([3][]byte, error) {
+			capturedOld = oldArtifacts
+			// Simulate core consuming callback buffers and failing at RNG during
+			// fresh artifact construction.
+			for _, idx := range []int{1, 2} {
+				raw, err := askOld(idx, 1)
+				if err != nil {
+					t.Fatalf("askOld: %v", err)
+				}
+				clearSlice(raw)
+			}
+			for idx := 1; idx <= 3; idx++ {
+				raw, err := askNew(idx)
+				if err != nil {
+					t.Fatalf("askNew: %v", err)
+				}
+				clearSlice(raw)
+			}
+			return [3][]byte{}, fmt.Errorf("%w: random source failed during rotate", vault.ErrIO)
+		}
+		var out, errBuf bytes.Buffer
+		code := runWithOps(rotateArgs([2]string{oldPaths[0], oldPaths[1]}, outputs), os.Stdin, &out, &errBuf, false, func() (termui.Prompter, error) { return fp, nil }, ops)
+		if code != 1 || out.Len() != 0 || !strings.Contains(errBuf.String(), "random source failed during rotate") {
+			t.Fatalf("rotate core error: code=%d stdout=%q stderr=%q", code, out.String(), errBuf.String())
+		}
+		if strings.Contains(errBuf.String(), rotateSuccessFmt[:10]) || strings.Contains(errBuf.String(), advisoryLine) {
+			t.Fatalf("success/advisory printed on core error: %q", errBuf.String())
+		}
+		assertOutputsAbsent(t, outputs)
+		assertNoFamilyvaultTemps(t, dir)
+		for i := range oldPaths {
+			got, err := os.ReadFile(oldPaths[i])
+			if err != nil || !bytes.Equal(got, oldBytes[i]) {
+				t.Fatalf("old artifact %d changed", i+1)
+			}
+		}
+		fp.assertReturnedCleared(t)
+		for i := range capturedOld {
+			for j, b := range capturedOld[i] {
+				if b != 0 {
+					t.Fatalf("CLI old artifact buffer %d byte %d not cleared after core error", i+1, j)
+				}
+			}
+		}
+	})
+}
+
+func TestCLIPromptNewPassphrasesOwnershipTransfer(t *testing.T) {
+	fp := newFakePrompter(
+		string(vecPass1), string(vecPass1),
+		string(vecPass2), string(vecPass2),
+		string(vecPass3), string(vecPass3),
+	)
+	out, err := promptNewPassphrases(fp)
+	if err != nil {
+		t.Fatalf("promptNewPassphrases: %v", err)
+	}
+	for i, want := range [][]byte{[]byte(vecPass1), []byte(vecPass2), []byte(vecPass3)} {
+		if !bytes.Equal(out[i], want) {
+			t.Fatalf("passphrase %d mismatch", i+1)
+		}
+	}
+	// Ownership transfers to caller; clearing returned buffers clears the same
+	// buffers the prompter returned.
+	for _, b := range out {
+		clearSlice(b)
+	}
+	fp.assertReturnedCleared(t)
+}
+
+
+func TestCLIUnlockSwappedWrappedSharesGenericAuthZeroStdout(t *testing.T) {
+	const w1 = "FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw"
+	const w2 = "1ASsBpkPWpVd3Dd1EsJj7kugh5OYbEJ5lReb6kFuq1ne4G-j48z9dNnlm31sMyIAtQ"
+	a1Swap := strings.Replace(testVecArtifact1, w1, w2, 1)
+	a2Swap := strings.Replace(testVecArtifact2, w2, w1, 1)
+	dir := t.TempDir()
+	p1 := filepath.Join(dir, "a1.json")
+	p2 := filepath.Join(dir, "a2.json")
+	writeFile(t, p1, a1Swap)
+	writeFile(t, p2, a2Swap)
+	fp := newFakePrompter(
+		string(vecPass1), string(vecPass1), string(vecPass1),
+	)
+	var out, errBuf bytes.Buffer
+	code := run([]string{"unlock", "--artifact", p1, "--artifact", p2}, os.Stdin, &out, &errBuf, false, func() (termui.Prompter, error) { return fp, nil })
+	if code != 1 || out.Len() != 0 {
+		t.Fatalf("swapped wrapped: code=%d stdout=%q stderr=%q", code, out.String(), errBuf.String())
+	}
+	if errBuf.String() != genericAuthText+"\n" {
+		t.Fatalf("swapped wrapped stderr=%q want generic auth", errBuf.String())
+	}
+	if len(fp.prompts) != 3 {
+		t.Fatalf("swapped wrapped prompts=%d, want 3 attempts on member 1", len(fp.prompts))
+	}
+	fp.assertReturnedCleared(t)
 }

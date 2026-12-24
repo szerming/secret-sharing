@@ -163,10 +163,14 @@ func (r *failAfterReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-// capturingKDF wraps a KDF and records every passphrase slice passed to it so
-// tests can assert core zeroed normalized callback/owned buffers on return.
+// capturingKDF wraps a KDF and records every passphrase/salt/derived-key
+// slice passed to or returned by it so tests can assert core zeroed owned
+// buffers and KDF outputs on return. It stores the slices themselves (not
+// copies) to observe in-place clearing.
 type capturingKDF struct {
 	slices [][]byte
+	salts  [][]byte
+	keys   [][]byte
 	calls  int
 	fn     kdfFunc
 }
@@ -176,7 +180,12 @@ func newCapturingKDF(base kdfFunc) (*capturingKDF, kdfFunc) {
 	return c, func(passphrase, salt []byte) ([]byte, error) {
 		c.calls++
 		c.slices = append(c.slices, passphrase)
-		return c.fn(passphrase, salt)
+		c.salts = append(c.salts, salt)
+		key, err := c.fn(passphrase, salt)
+		if key != nil {
+			c.keys = append(c.keys, key)
+		}
+		return key, err
 	}
 }
 
@@ -186,6 +195,17 @@ func (c *capturingKDF) assertAllZero(t testing.TB) {
 		for j, b := range s {
 			if b != 0 {
 				t.Fatalf("captured passphrase slice %d byte %d was not zeroed (len=%d)", i, j, len(s))
+			}
+		}
+	}
+	// Salts are public values; some captured slices point at value-copied
+	// Artifact parameters rather than caller-owned secret buffers, so they are
+	// not asserted zero here.
+	_ = c.salts
+	for i, s := range c.keys {
+		for j, b := range s {
+			if b != 0 {
+				t.Fatalf("captured derived key %d byte %d was not zeroed (len=%d)", i, j, len(s))
 			}
 		}
 	}

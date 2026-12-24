@@ -237,6 +237,57 @@ func TestArtifactParserRejectsMalformed(t *testing.T) {
 		{"bad surrogate", replace(`"format":"family-vault-member/v1"`, `"format":"\ud800"`)},
 		{"trailing comma", replace(`"member_index":1,`, `"member_index":1,,`)},
 		{"missing colon", replace(`"generation":1`, `"generation" 1`)},
+		// Additional duplicate/escaped/nested/type/base64/trailing corpus.
+		{"duplicate payload nonce escaped key", replace(`"nonce":"EBESExQVFhcYGRob"`, `"nonce":"EBESExQVFhcYGRob","\u006eonce":"EBESExQVFhcYGRob"`)},
+		{"duplicate payload ciphertext escaped key", replace(`"ciphertext":"ff-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"`, `"ciphertext":"ff-aVwvJMEwq4c5tFukRdsb7pnfbzLcG","\u0063iphertext":"ff-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"`)},
+		{"duplicate share salt escaped key", replace(`"salt":"ICEiIyQlJicoKSorLC0uLw"`, `"salt":"ICEiIyQlJicoKSorLC0uLw","\u0073alt":"ICEiIyQlJicoKSorLC0uLw"`)},
+		{"duplicate share wrapped escaped key", replace(`"wrapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw"`, `"wrapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw","\u0077rapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw"`)},
+		{"unknown escaped field", replace(`"generation":1`, `"\u0065xtra":1,"generation":1`)},
+		{"wrong type format bool", replace(`"format":"family-vault-member/v1"`, `"format":true`)},
+		{"wrong type format object", replace(`"format":"family-vault-member/v1"`, `"format":{}`)},
+		{"wrong type vault_id bool", replace(`"vault_id":"AAECAwQFBgcICQoLDA0ODw"`, `"vault_id":true`)},
+		{"wrong type vault_id array", replace(`"vault_id":"AAECAwQFBgcICQoLDA0ODw"`, `"vault_id":[]`)},
+		{"wrong type generation array", replace(`"generation":1`, `"generation":[]`)},
+		{"wrong type member_index bool", replace(`"member_index":1`, `"member_index":true`)},
+		{"wrong type member_index object", replace(`"member_index":1`, `"member_index":{}`)},
+		{"wrong type payload string", replace(`"payload":{"nonce":"EBESExQVFhcYGRob","ciphertext":"ff-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"}`, `"payload":"x"`)},
+		{"wrong type payload number", replace(`"payload":{"nonce":"EBESExQVFhcYGRob","ciphertext":"ff-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"}`, `"payload":1`)},
+		{"wrong type nonce bool", replace(`"nonce":"EBESExQVFhcYGRob"`, `"nonce":false`)},
+		{"wrong type nonce object", replace(`"nonce":"EBESExQVFhcYGRob"`, `"nonce":{}`)},
+		{"wrong type ciphertext bool", replace(`"ciphertext":"ff-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"`, `"ciphertext":true`)},
+		{"wrong type member_share string", replace(`"member_share":{"salt":"ICEiIyQlJicoKSorLC0uLw","nonce":"MDEyMzQ1Njc4OTo7","wrapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw"}`, `"member_share":"x"`)},
+		{"wrong type member_share array", replace(`"member_share":{"salt":"ICEiIyQlJicoKSorLC0uLw","nonce":"MDEyMzQ1Njc4OTo7","wrapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw"}`, `"member_share":[]`)},
+		{"wrong type salt number", replace(`"salt":"ICEiIyQlJicoKSorLC0uLw"`, `"salt":1`)},
+		{"wrong type salt array", replace(`"salt":"ICEiIyQlJicoKSorLC0uLw"`, `"salt":[]`)},
+		{"wrong type share nonce bool", replace(`"nonce":"MDEyMzQ1Njc4OTo7"`, `"nonce":true`)},
+		{"wrong type share nonce object", replace(`"nonce":"MDEyMzQ1Njc4OTo7"`, `"nonce":{}`)},
+		{"wrong type wrapped number", replace(`"wrapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw"`, `"wrapped":1`)},
+		{"wrong type wrapped array", replace(`"wrapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw"`, `"wrapped":[]`)},
+		{"padded payload nonce", replace(`"nonce":"EBESExQVFhcYGRob"`, `"nonce":"EBESExQVFhcYGRob=="`)},
+		{"padded salt", replace(`"salt":"ICEiIyQlJicoKSorLC0uLw"`, `"salt":"ICEiIyQlJicoKSorLC0uLw=="`)},
+		{"padded wrapped", replace(`"wrapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw"`, `"wrapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw="`)},
+		{"standard plus in wrapped", replace(`"wrapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw"`, `"wrapped":"FKJs+eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw"`)},
+		{"standard slash in wrapped", replace(`"wrapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw"`, `"wrapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG/Xze3muYaNsOS-Rw"`)},
+		{"whitespace in base64", replace(`ff-aVwvJMEwq4c5tFukRdsb7pnfbzLcG`, `ff-aVwvJMEwq4c5tFukRdsb7pnfbzLc G`)},
+		{"noncanonical salt trailing bits", replace(`"salt":"ICEiIyQlJicoKSorLC0uLw"`, `"salt":"ICEiIyQlJicoKSorLC0uLx"`)},
+		{"noncanonical wrapped trailing bits", replace(`"wrapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw"`, `"wrapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rx"`)},
+		{"base64 length mod4 one", replace(`"vault_id":"AAECAwQFBgcICQoLDA0ODw"`, `"vault_id":"AAAAAAAAAAAAAAAAAAAAA"`)},
+		{"empty vault_id", replace(`"vault_id":"AAECAwQFBgcICQoLDA0ODw"`, `"vault_id":""`)},
+		{"empty payload nonce", replace(`"nonce":"EBESExQVFhcYGRob"`, `"nonce":""`)},
+		{"empty ciphertext", replace(`"ciphertext":"ff-aVwvJMEwq4c5tFukRdsb7pnfbzLcG"`, `"ciphertext":""`)},
+		{"empty salt", replace(`"salt":"ICEiIyQlJicoKSorLC0uLw"`, `"salt":""`)},
+		{"empty share nonce", replace(`"nonce":"MDEyMzQ1Njc4OTo7"`, `"nonce":""`)},
+		{"empty wrapped", replace(`"wrapped":"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw"`, `"wrapped":""`)},
+		{"trailing CR", append([]byte(base), '\r')},
+		{"trailing vertical tab", append([]byte(base), '\v')},
+		{"trailing form feed", append([]byte(base), '\f')},
+		{"trailing comma", append([]byte(base), ',')},
+		{"trailing two objects", append(append([]byte(base), []byte("{}")...), []byte("{}")...)},
+		{"leading BOM", append([]byte{0xef, 0xbb, 0xbf}, []byte(base)...)},
+		{"member_index max", replace(`"member_index":1`, `"member_index":18446744073709551615`)},
+		{"member_index fraction nonzero", replace(`"member_index":1`, `"member_index":1.5`)},
+		{"generation negative zero", replace(`"generation":1`, `"generation":-0`)},
+		{"oversize trailing whitespace", append([]byte(base), bytes.Repeat([]byte(" "), MaxArtifactBytes-len(base)+1)...)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -252,6 +303,58 @@ func TestArtifactParserRejectsMalformed(t *testing.T) {
 	// that case is still valid structurally; ParseArtifact should accept it.
 	if _, err := ParseArtifact(replace(`"generation":1`, `"generation":18446744073709551615`)); err != nil {
 		t.Fatalf("generation max should parse: %v", err)
+	}
+}
+
+func TestArtifactParserRejectsEveryTruncationPrefix(t *testing.T) {
+	// Every proper prefix of a valid artifact (including every field/object
+	// boundary) must reject with ErrStructural, never panic or accept.
+	base := []byte(vecArtifact1JSON)
+	for n := 0; n < len(base); n++ {
+		if _, err := ParseArtifact(base[:n]); err == nil {
+			t.Fatalf("ParseArtifact accepted truncated prefix of length %d", n)
+		} else {
+			assertErrIs(t, err, ErrStructural)
+		}
+	}
+	// Nested-object and array of reordered fields also reject every prefix.
+	pretty := []byte(" {\n\"member_share\":{\"salt\":\"ICEiIyQlJicoKSorLC0uLw\",\"nonce\":\"MDEyMzQ1Njc4OTo7\",\"wrapped\":\"FKJs-eqZQVaKpuqhJOX0rfw6CByaKKPj1A3rdTpsEVlUMLDivG_Xze3muYaNsOS-Rw\"},\"payload\":{\"nonce\":\"EBESExQVFhcYGRob\",\"ciphertext\":\"ff-aVwvJMEwq4c5tFukRdsb7pnfbzLcG\"},\"format\":\"family-vault-member/v1\",\"vault_id\":\"AAECAwQFBgcICQoLDA0ODw\",\"generation\":1,\"member_index\":1}")
+	for n := 0; n < len(pretty); n++ {
+		if _, err := ParseArtifact(pretty[:n]); err == nil {
+			t.Fatalf("reordered artifact accepted truncated prefix of length %d", n)
+		} else {
+			assertErrIs(t, err, ErrStructural)
+		}
+	}
+}
+
+func TestArtifactParseInputNonAliasing(t *testing.T) {
+	in := []byte(vecArtifact1JSON)
+	a, err := ParseArtifact(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Parser-owned decoded payload slice must not alias input JSON bytes.
+	for i := range in {
+		in[i] = 'X'
+	}
+	if !bytes.Equal(a.Payload.Ciphertext, mustHex(t, vecPayloadCTHex)) {
+		t.Fatal("parsed artifact aliases input buffer")
+	}
+	if a.Format != FormatV1 || a.Generation != 1 || a.MemberIndex != 1 {
+		t.Fatal("parsed scalar fields changed after input mutation")
+	}
+}
+
+func TestKDFSuiteConstantsPinned(t *testing.T) {
+	if ScryptN != 131072 || ScryptR != 8 || ScryptP != 1 || ScryptKeyLen != 32 {
+		t.Fatalf("KDF constants changed: N=%d r=%d p=%d keyLen=%d", ScryptN, ScryptR, ScryptP, ScryptKeyLen)
+	}
+	if MaxArtifactBytes != 2097152 || MaxSecretBytes != 1048576 || MaxRawPassphraseBytes != 512 || MaxPassphraseBytes != 512 || MinPassphraseRunes != 14 {
+		t.Fatal("v1 policy constants changed")
+	}
+	if FormatV1 != "family-vault-member/v1" {
+		t.Fatal("format constant changed")
 	}
 }
 

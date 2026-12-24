@@ -35,22 +35,44 @@ const (
 
 type ttyOpener func() (termui.Prompter, error)
 
+// coreOps is the per-invocation seam for the core cryptographic operations.
+// Production run uses vault.Create and vault.RotateWithPrompter; tests can
+// inject a failing operation to prove CLI fail-closed cleanup (zero output
+// files/stdout) without any package-level mutable state.
+type coreOps struct {
+	create func(secret []byte, passphrases [3][]byte) ([3][]byte, error)
+	rotate func(oldArtifacts [2][]byte,
+		askOld func(memberIndex, attempt int) ([]byte, error),
+		askNew func(memberIndex int) ([]byte, error)) ([3][]byte, error)
+}
+
+func defaultCoreOps() coreOps {
+	return coreOps{
+		create: vault.Create,
+		rotate: vault.RotateWithPrompter,
+	}
+}
+
 // run executes one CLI invocation and returns the process exit code: 0 success,
 // 1 operational error, 2 CLI usage/argument error. All prompts/status/errors go
 // to the controlling terminal or stderr; stdout is reserved for unlock secret
 // bytes and version/help output.
 func run(args []string, stdin *os.File, stdout, stderr io.Writer, stdoutIsTTY bool, openTTY ttyOpener) int {
+	return runWithOps(args, stdin, stdout, stderr, stdoutIsTTY, openTTY, defaultCoreOps())
+}
+
+func runWithOps(args []string, stdin *os.File, stdout, stderr io.Writer, stdoutIsTTY bool, openTTY ttyOpener, ops coreOps) int {
 	if len(args) == 0 {
 		printUsage(stderr)
 		return 2
 	}
 	switch args[0] {
 	case "create":
-		return runCreate(args[1:], stdin, stdout, stderr, openTTY)
+		return runCreate(args[1:], stdin, stdout, stderr, openTTY, ops)
 	case "unlock":
 		return runUnlock(args[1:], stdout, stderr, stdoutIsTTY, openTTY)
 	case "rotate":
-		return runRotate(args[1:], stdout, stderr, openTTY)
+		return runRotate(args[1:], stdout, stderr, openTTY, ops)
 	case "selftest":
 		return runSelfTest(args[1:], stdout, stderr, openTTY)
 	case "version":
@@ -240,7 +262,7 @@ func clearSlices(slices [][]byte) {
 	}
 }
 
-func runCreate(args []string, stdin *os.File, stdout, stderr io.Writer, openTTY ttyOpener) int {
+func runCreate(args []string, stdin *os.File, stdout, stderr io.Writer, openTTY ttyOpener, ops coreOps) int {
 	fs := newFlagSet("create")
 	secretFlag := &stringOnceFlag{name: "secret"}
 	outFlag := &multiFlag{name: "out"}
@@ -300,7 +322,7 @@ func runCreate(args []string, stdin *os.File, stdout, stderr io.Writer, openTTY 
 		}
 	}()
 
-	artifacts, err := vault.Create(secret, passphrases)
+	artifacts, err := ops.create(secret, passphrases)
 	for i := range passphrases {
 		clearSlice(passphrases[i])
 	}
@@ -599,7 +621,7 @@ func writeAll(w io.Writer, p []byte) error {
 	return nil
 }
 
-func runRotate(args []string, stdout, stderr io.Writer, openTTY ttyOpener) int {
+func runRotate(args []string, stdout, stderr io.Writer, openTTY ttyOpener, ops coreOps) int {
 	fs := newFlagSet("rotate")
 	artifactFlag := &multiFlag{name: "artifact"}
 	outFlag := &multiFlag{name: "out"}
@@ -662,7 +684,7 @@ func runRotate(args []string, stdout, stderr io.Writer, openTTY ttyOpener) int {
 		}
 		return promptNewPassphraseFor(tty, memberIndex)
 	}
-	newArtifacts, err := vault.RotateWithPrompter(oldArtifacts, askOld, askNew)
+	newArtifacts, err := ops.rotate(oldArtifacts, askOld, askNew)
 	clearSlice(oldArtifacts[0])
 	clearSlice(oldArtifacts[1])
 	oldOwned = false

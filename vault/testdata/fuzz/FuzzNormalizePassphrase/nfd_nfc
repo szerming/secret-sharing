@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("Cafe\xcc\x81-passphrase-\xc3\xa9")

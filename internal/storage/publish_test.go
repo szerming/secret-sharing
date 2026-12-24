@@ -3,12 +3,16 @@ package storage
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"syscall"
 	"testing"
+
+	"familyvault/vault"
 )
 
 func threePaths(dir string) [3]string {
@@ -476,6 +480,13 @@ func TestPublishTempExclusiveMode(t *testing.T) {
 				t.Fatal(err)
 			}
 			modes = append(modes, info.Mode().Perm())
+			got, err := os.ReadFile(tempPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, testArtifacts[index]) {
+				t.Fatalf("temp %d content mismatch", index)
+			}
 		},
 	}
 	if err := publishWith(paths, testArtifacts, hooks); err != nil {
@@ -485,5 +496,306 @@ func TestPublishTempExclusiveMode(t *testing.T) {
 		if m != 0o600 {
 			t.Fatalf("temp %d mode = %o, want 600", i, m)
 		}
+	}
+}
+
+func TestPublishRefusesSymlinkOutputs(t *testing.T) {
+	for name, setup := range map[string]func(t *testing.T, dir, path string) []byte{
+		"symlink to file": func(t *testing.T, dir, path string) []byte {
+			target := filepath.Join(dir, "target")
+			want := []byte("target-must-survive")
+			writeTestFile(t, target, want)
+			if err := os.Symlink(target, path); err != nil {
+				t.Fatal(err)
+			}
+			return want
+		},
+		"symlink to dir": func(t *testing.T, dir, path string) []byte {
+			target := filepath.Join(dir, "targetdir")
+			if err := os.Mkdir(target, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(target, path); err != nil {
+				t.Fatal(err)
+			}
+			return nil
+		},
+		"dangling symlink": func(t *testing.T, dir, path string) []byte {
+			if err := os.Symlink(filepath.Join(dir, "no-target"), path); err != nil {
+				t.Fatal(err)
+			}
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			paths := threePaths(dir)
+			wantTarget := setup(t, dir, paths[1])
+			if err := Publish(paths, testArtifacts); err == nil {
+				t.Fatal("Publish accepted symlink output")
+			}
+			for _, idx := range []int{0, 2} {
+				if _, err := os.Lstat(paths[idx]); !os.IsNotExist(err) {
+					t.Fatalf("unexpected output %d created: %v", idx, err)
+				}
+			}
+			if wantTarget != nil {
+				got, err := os.ReadFile(filepath.Join(dir, "target"))
+				if err != nil || !bytes.Equal(got, wantTarget) {
+					t.Fatalf("symlink target changed: %q err=%v", got, err)
+				}
+			}
+			if _, err := os.Lstat(paths[1]); err != nil {
+				t.Fatalf("pre-existing symlink was removed: %v", err)
+			}
+			assertNoTemps(t, dir)
+		})
+	}
+}
+
+func TestPublishSymlinkedParentAliasRefused(t *testing.T) {
+	dir := t.TempDir()
+	realDir := filepath.Join(dir, "real")
+	if err := os.Mkdir(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(dir, "link")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Fatal(err)
+	}
+	paths := [3]string{
+		filepath.Join(realDir, "same.json"),
+		filepath.Join(linkDir, "same.json"),
+		filepath.Join(dir, "other.json"),
+	}
+	if err := Publish(paths, testArtifacts); !errors.Is(err, ErrDuplicateOutput) {
+		t.Fatalf("symlinked parent alias: got %v", err)
+	}
+	assertNoTemps(t, dir)
+}
+
+func TestPublishHardlinkUnsupportedFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	paths := threePaths(dir)
+	err := publishWith(paths, testArtifacts, &publishHooks{
+		link: func(oldname, newname string) error { return syscall.EOPNOTSUPP },
+	})
+	if err == nil {
+		t.Fatal("Publish succeeded without hardlink support")
+	}
+	if !bytes.Contains([]byte(err.Error()), []byte("hard link")) && !bytes.Contains([]byte(err.Error()), []byte("hard-link")) {
+		t.Fatalf("error does not explain hardlink requirement: %v", err)
+	}
+	for _, p := range paths {
+		if _, statErr := os.Lstat(p); !os.IsNotExist(statErr) {
+			t.Fatalf("final path exists after hardlink failure: %s", p)
+		}
+	}
+	assertNoTemps(t, dir)
+}
+
+type failingRand struct {
+	data []byte
+	err  error
+}
+
+func (r *failingRand) Read(p []byte) (int, error) {
+	if len(r.data) > 0 {
+		n := copy(p, r.data)
+		r.data = r.data[n:]
+		return n, nil
+	}
+	if r.err != nil {
+		return 0, r.err
+	}
+	return 0, io.ErrUnexpectedEOF
+}
+
+func TestPublishTempNameRNGFailureFailsClosed(t *testing.T) {
+	for name, r := range map[string]io.Reader{
+		"error":    &failingRand{err: errors.New("rng failed")},
+		"short":    &failingRand{data: make([]byte, 15)},
+		"mid-read": &failingRand{data: make([]byte, 8), err: errors.New("rng mid failure")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			paths := threePaths(dir)
+			if err := publishWith(paths, testArtifacts, &publishHooks{rand: r}); err == nil {
+				t.Fatal("Publish succeeded despite temp RNG failure")
+			}
+			for _, p := range paths {
+				if _, err := os.Lstat(p); !os.IsNotExist(err) {
+					t.Fatalf("final path created on RNG failure: %s", p)
+				}
+			}
+			assertNoTemps(t, dir)
+		})
+	}
+}
+
+func loadFrozenArtifacts(t testing.TB) [3][]byte {
+	t.Helper()
+	var out [3][]byte
+	for i := range out {
+		path := filepath.Join("..", "..", "testdata", "frozen-v1", fmt.Sprintf("artifact%d.json", i+1))
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read frozen artifact %d: %v", i+1, err)
+		}
+		out[i] = b
+	}
+	return out
+}
+
+// TestPublishKillPointHelper is a subprocess helper that performs part of a
+// publish and terminates itself with SIGKILL at a configured point.
+func TestPublishKillPointHelper(t *testing.T) {
+	if os.Getenv("FAMILYVAULT_KILL_HELPER") != "1" {
+		t.Skip("subprocess helper only")
+	}
+	dir := os.Getenv("FAMILYVAULT_KILL_DIR")
+	mode := os.Getenv("FAMILYVAULT_KILL_MODE")
+	paths := threePaths(dir)
+	artifacts := loadFrozenArtifacts(t)
+	hooks := &publishHooks{
+		link: func(oldname, newname string) error {
+			if mode == "before-link-0" {
+				_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+			}
+			return os.Link(oldname, newname)
+		},
+		afterLink: func(index int, tempPath, finalPath string) {
+			if mode == fmt.Sprintf("after-link-%d", index) {
+				_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+			}
+		},
+	}
+	_ = publishWith(paths, artifacts, hooks)
+	t.Fatalf("kill helper did not terminate in mode %q", mode)
+}
+
+func TestPublishKillPointsLeaveConsistentState(t *testing.T) {
+	frozen := loadFrozenArtifacts(t)
+	vecSecret := []byte{0x00, 0x01, 0x02, 0x41, 0x42, 0x00, 0x0a, 0xff}
+	passes := [2][]byte{
+		[]byte("correct horse battery staple one"),
+		[]byte("correct horse battery staple two"),
+	}
+	modes := []struct {
+		mode       string
+		wantFinals int
+	}{
+		{"before-link-0", 0},
+		{"after-link-0", 1},
+		{"after-link-1", 2},
+		{"after-link-2", 3},
+	}
+	for _, tc := range modes {
+		t.Run(tc.mode, func(t *testing.T) {
+			dir := t.TempDir()
+			paths := threePaths(dir)
+			oldPaths := [3]string{
+				filepath.Join(dir, "old1.json"),
+				filepath.Join(dir, "old2.json"),
+				filepath.Join(dir, "old3.json"),
+			}
+			var oldInfos [3]os.FileInfo
+			oldBytes := [3][]byte{[]byte("old-one"), []byte("old-two"), []byte("old-three")}
+			for i := range oldPaths {
+				writeTestFile(t, oldPaths[i], oldBytes[i])
+				info, err := os.Stat(oldPaths[i])
+				if err != nil {
+					t.Fatal(err)
+				}
+				oldInfos[i] = info
+			}
+			cmd := exec.Command(os.Args[0], "-test.run=^TestPublishKillPointHelper$")
+			cmd.Env = append(os.Environ(),
+				"FAMILYVAULT_KILL_HELPER=1",
+				"FAMILYVAULT_KILL_DIR="+dir,
+				"FAMILYVAULT_KILL_MODE="+tc.mode,
+			)
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Fatalf("helper exited successfully: %s", out)
+			}
+			ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus)
+			if !ok || !ws.Signaled() || ws.Signal() != syscall.SIGKILL {
+				t.Fatalf("helper not killed by SIGKILL: err=%v state=%v out=%s", err, cmd.ProcessState, out)
+			}
+			finalCount := 0
+			for i, p := range paths {
+				info, statErr := os.Lstat(p)
+				if os.IsNotExist(statErr) {
+					continue
+				}
+				if statErr != nil {
+					t.Fatalf("stat final %d: %v", i+1, statErr)
+				}
+				finalCount++
+				if info.Mode().Perm() != 0o600 {
+					t.Fatalf("final %d mode = %o, want 600", i+1, info.Mode().Perm())
+				}
+				got, readErr := os.ReadFile(p)
+				if readErr != nil || !bytes.Equal(got, frozen[i]) {
+					t.Fatalf("final %d bytes mismatch: %v", i+1, readErr)
+				}
+			}
+			if finalCount != tc.wantFinals {
+				t.Fatalf("final files = %d, want %d", finalCount, tc.wantFinals)
+			}
+			// Old set remains byte-for-byte and inode-for-inode intact.
+			for i := range oldPaths {
+				info, statErr := os.Stat(oldPaths[i])
+				if statErr != nil || !os.SameFile(oldInfos[i], info) {
+					t.Fatalf("old artifact %d identity changed: %v", i+1, statErr)
+				}
+				got, readErr := os.ReadFile(oldPaths[i])
+				if readErr != nil || !bytes.Equal(got, oldBytes[i]) {
+					t.Fatalf("old artifact %d bytes changed", i+1)
+				}
+			}
+			// Crash leaves temp files behind; they are 0600 and removable.
+			leftovers := 0
+			entries, readErr := os.ReadDir(dir)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			for _, e := range entries {
+				if len(e.Name()) >= 12 && e.Name()[0] == '.' && e.Name()[1:12] == "familyvault" {
+					leftovers++
+					info, err := e.Info()
+					if err != nil {
+						t.Fatal(err)
+					}
+					if info.Mode().Perm() != 0o600 {
+						t.Fatalf("leftover temp mode = %o, want 600", info.Mode().Perm())
+					}
+				}
+			}
+			if leftovers != 3 {
+				t.Fatalf("leftover temps = %d, want 3", leftovers)
+			}
+			// Two completed new files are a valid threshold pair and unlock the
+			// secret even though the third file is absent (threshold design).
+			if tc.wantFinals == 2 {
+				a1, err := os.ReadFile(paths[0])
+				if err != nil {
+					t.Fatal(err)
+				}
+				a2, err := os.ReadFile(paths[1])
+				if err != nil {
+					t.Fatal(err)
+				}
+				secret, err := vault.Unlock([2][]byte{a1, a2}, passes)
+				if err != nil {
+					t.Fatalf("partial two-file publish set failed unlock: %v", err)
+				}
+				if !bytes.Equal(secret, vecSecret) {
+					t.Fatalf("partial set secret mismatch: %x", secret)
+				}
+				clearBytes(secret)
+			}
+		})
 	}
 }

@@ -435,3 +435,149 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/opencode/familyvault-t3-l
   execution; cross-compiles were verified only.
 - Crash/kill between publication links remains covered by the documented crash
   model and storage rollback tests, not a SIGKILL-at-link harness.
+
+---
+
+# Failure-Mode Hardening Notes — Ticket #4 (parser, terminal, publication, RNG, memory, FMEA)
+
+This section records the ticket #4 audit against issue #4 and spec §10.2/test-plan,
+the real gaps found/fixed, tests/docs added, and exact verification commands and
+results. No benchmark, recovery drill, cross-platform runtime PTY run, or OOM
+drill is claimed; those remain tracked by tickets #5–#10.
+
+## Audit summary and real gaps fixed
+
+Baseline tickets #1–#3 already covered most happy-path behavior and many negative
+cases. Ticket #4 audit found and fixed these gaps:
+
+1. **Terminal control-character alteration (real bug):** `internal/termui`
+   used `term.ReadPassword`, whose Unix implementation re-enables canonical mode
+   and emits input through `readPasswordLine`, which strips `0x08` (backspace) as
+   an edit and ignores CR anywhere; canonical line discipline can also process
+   DEL/kill characters. That silently altered control characters instead of
+   rejecting them (FM-37 / §6.1). Fixed `termui.Prompt` to keep raw mode and read
+   bytes directly until CR/LF with a bounded 513-byte capture buffer (one byte
+   above the 512-byte raw cap so overlong input is returned as 513 bytes and
+   rejected, never truncated to 512). Added a per-instance unexported read seam
+   on `TTY` (nil in production; no package-level mutable state) for deterministic
+   read-error/EOF/no-progress/restore-failure tests. All other control bytes
+   (NUL, tab, backspace, DEL, C1 UTF-8) are delivered unchanged to core policy.
+2. **Strict-parser corpus/fuzz gaps:** expanded malformed corpus for nested and
+   escaped duplicate names, unknown/null/wrong types across every field, padded
+   and non-canonical base64url, `+`/`/` alphabets, base64 length mod-4=1, empty
+   fields, generation/index edge lexemes, all-prefix truncations of canonical and
+   reordered artifacts, input non-aliasing with parsed payload, exact KDF/policy
+   constants, and exact NFC 513 boundary. Added real fuzz seed corpus files under
+   `vault/testdata/fuzz/{FuzzParseArtifact,FuzzNormalizePassphrase,FuzzShamirCombineAndRoundTrip}/`.
+   Added CLI malformed-corpus test proving every class rejects before prompt with
+   zero stdout (including 2 MiB+1 and ciphertext max+1).
+3. **Tamper/pair/quorum gaps:** added core mutations/swaps (salt, share nonce,
+   full member_share, out-of-range index, truncated field boundary, empty file),
+   sibling fork mixed-pair/triple structural rejection, and CLI generic-auth
+   payload-tamper test with zero stdout + zero prompt on structural failures.
+   Existing duplicate/single/three/extra/same-artifact CLI tests retained.
+4. **Publication gaps:** added `Publish` symlink/dangling-symlink/dir-symlink
+   refusal with target preservation, symlinked-parent alias refusal, hardlink-
+   unsupported fail-closed error test, temp-name RNG failure/short-read seam
+   (`publishHooks.rand`, default `crypto/rand.Reader`, no global state), temp
+   content check (artifact bytes only, 0600), and a subprocess `SIGKILL` harness
+   killing at 0/1/2/3 linked finals. Tests assert old set bytes/inodes intact,
+   expected final counts with no overwrite, 0600 modes, leftover 0600 temps, and
+   that two completed new files are a valid threshold pair unlocking the secret.
+   Added CLI partial-set/fork test: missing expected-3-path selftest errors
+   nonzero before prompt, mixed fork fails structurally on payload mismatch, and
+   the two-file partial set unlocks exact secret bytes.
+5. **RNG fault-injection gaps:** create now exercises failure/short read at every
+   byte boundary across all 10 draw sites (176 bytes) plus `io.ErrUnexpectedEOF`
+   boundaries; rotate exercises every byte boundary across all 9 build draws
+   (160 bytes) for both direct and prompter paths. Added storage temp-name RNG
+   failure. Added per-invocation `coreOps` parameter to the CLI (production
+   defaults `vault.Create`/`vault.RotateWithPrompter`; no package-level mutable
+   state) so tests inject core failure after prompts and prove zero output
+   files, zero stdout/temps, old artifacts intact, and CLI-owned secret/passphrase
+   buffers cleared.
+6. **Zeroization canary gaps:** extended `capturingKDF` to retain and check
+   derived keys; added internal hook-aware unlock/rotate/selftest/create variants
+   (production behavior unchanged, nil hooks use production AEAD) and new
+   `vault/zeroization_test.go` capturing seal/open key/nonce/plaintext/AAD/returned
+   slices to assert owned buffers are zeroed on success and error for create,
+   unlock, rotate, and selftest. Added CLI success/failure secret stdout buffer
+   clearing test, core-failure buffer clearing assertions, and
+   `promptNewPassphrases` ownership-transfer clearing test.
+7. **FMEA/operations records:** added `docs/fmea-verification-matrix.md` mapping
+   all FM-01..FM-37 to code/tests/evidence or accepted residual + operational
+   mitigation, and `docs/operations.md` recording accepted residuals (including
+   FM-04/FM-30/FM-36) and explicit not-yet-run items without claiming drills or
+   manual results.
+
+Production code changes are limited to the terminal raw-mode reader/read seam,
+per-instance/nil-default test seams (`cryptoHooks` call sites in unlock/rotate/
+selftest, `publishHooks.rand`, CLI `coreOps` parameter); production always uses
+`crypto/rand.Reader`, real scrypt, production AEAD, and has no package-level
+mutable state (static AST tests added for cmd/storage/termui; vault static test
+retained).
+
+## Files changed/added
+
+- Production code: `internal/termui/prompt.go`, `internal/storage/publish.go`,
+  `cmd/familyvault/cli.go`, `vault/create.go`, `vault/unlock.go`,
+  `vault/rotate.go`, `vault/selftest.go`.
+- Tests: `vault/artifact_test.go`, `vault/create_unlock_test.go`,
+  `vault/helpers_test.go`, `vault/passphrase_test.go`, `vault/rotate_selftest_test.go`,
+  `vault/tamper_test.go`, `vault/zeroization_test.go` (new), `vault/static_test.go`;
+  `internal/storage/publish_test.go`, `internal/storage/static_test.go` (new);
+  `internal/termui/prompt_linux_test.go` (new), `internal/termui/static_test.go`
+  (new); `cmd/familyvault/cli_test.go`, `cmd/familyvault/pty_linux_test.go`,
+  `cmd/familyvault/static_test.go` (new).
+- Test fixtures/corpus: `vault/testdata/fuzz/...` seed files; frozen v1 fixtures
+  `testdata/frozen-v1/artifact{1,2,3}.json`.
+- Docs: `docs/fmea-verification-matrix.md` (new), `docs/operations.md` (new),
+  `docs/implementation-notes.md` (this section).
+
+## Verification commands and results
+
+Run from the repository root:
+
+```sh
+export PATH=/usr/local/go/bin:$PATH
+
+go mod verify
+# all modules verified
+
+go vet ./...
+# clean (no output)
+
+CGO_ENABLED=0 go test ./... -count=1 -timeout 360s
+# ok familyvault/cmd/familyvault 25.035s
+# ok familyvault/internal/storage 0.602s
+# ok familyvault/internal/termui 0.006s
+# ok familyvault/vault 4.943s
+
+go test ./vault -run '^$' -fuzz=FuzzParseArtifact -fuzztime=3s
+# PASS; baseline corpus 85 entries, 134737 execs, 22 new interesting inputs, no panics/failures
+go test ./vault -run '^$' -fuzz=FuzzNormalizePassphrase -fuzztime=3s
+# PASS; baseline corpus 119 entries, 221046 execs, 15 new interesting inputs, no panics/failures
+go test ./vault -run '^$' -fuzz=FuzzShamirCombineAndRoundTrip -fuzztime=3s
+# PASS; baseline corpus 15 entries, 287609 execs, no panics/failures
+
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o /tmp/opencode/familyvault-t4.exe ./cmd/familyvault
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o /tmp/opencode/familyvault-t4-darwin ./cmd/familyvault
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/opencode/familyvault-t4-linux ./cmd/familyvault
+# all three cross-compiles succeeded (compiled only; runtime PTY tests executed on Linux only)
+```
+
+## Residual gaps / deferred items (not claimed satisfied by #4)
+
+- Full operator SOP, drills (recovery/backup-restore/partial-fork), and archival
+  exit bundle are ticket #7/#8; `docs/operations.md` records accepted residuals
+  and explicitly marks drills as not run.
+- Benchmarks/p95/RSS/oldest-device TGT-06 and OOM simulation are ticket #5;
+  zeroization of Go runtime/stdlib scrypt/JSON allocations remains accepted
+  residual FM-04/FM-30/FM-36.
+- Windows/macOS runtime terminal PTY behavior was not executed here; cross-
+  compiles succeeded. Linux is the reference platform tested in this ticket.
+- Terminal prompts are line-oriented: CR or LF terminates the prompt line; all
+  other control bytes are delivered unchanged to core policy for rejection.
+  Core `NormalizePassphrase` rejects CR/LF and every Unicode control code point.
+- Supply-chain release artifacts (`THIRD_PARTY_NOTICES.md`, SBOM/govulncheck CI,
+  Q-002 licence selection) remain release-gate items under tickets #7–#10.
