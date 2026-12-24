@@ -70,16 +70,27 @@ Verification status/Kill criterion).
 
 ## Confirmation
 
-Pending verification (not yet completed; release gate): Go unit tests assert
-KDF constants and reject any artifact with KDF/version tamper; 128 MiB memory
-use and timings measured against TGT-01/02/03/06; golden AAD/AEAD vectors;
-independent review of suite choice and FMEA FM-01/09/10. Only the Python/OpenSSL
-baseline timing exists today (see Verification status).
+Go measurements are now recorded in `docs/benchmarks.md` (ticket #5):
+Go unit tests assert KDF constants (`TestKDFSuiteConstantsPinned`) and static
+pinning of every public operation to `deriveWrappingKey`/pinned `scrypt.Key`
+arguments (`TestProductionOperationsUsePinnedKDFOnly`), artifacts reject any
+KDF/version tamper, and sequential derivation/GC tests cover all operations.
+On the reference host (Go 1.27.5, `CGO_ENABLED=0`, 1 MiB secret, 1 warm-up +
+30 samples): unlock p95 0.620 s / max 0.625 s (TGT-01), create p95 2.544 s /
+max 2.550 s (TGT-02), rotate p95 3.148 s / max 3.185 s (TGT-02b), peak RSS
+(TGT-03 first-10 max) 153.84 MiB create / 143.09 MiB unlock, and 1 MiB artifact
+1,398,436 bytes (TGT-04). A reference host under an explicit verified 512 MiB
+cgroup memory cap with swap disabled completed 10 sequential derivations
+(p95 0.258909 s) plus create (2.471729 s) and unlock (0.596857 s) with
+158.86 MiB cgroup peak RSS and 0 OOM kills (TGT-06/QAS-PERF-04 envelope).
+Golden AAD/AEAD/KDF KATs pass; security reviewer sign-off on nonce/AAD/n-k
+rules remains a release-gate item.
 
 ## Verification status
 
-- **Completed:** Primitive/licence/KDF guidance evidence (`EVD-05/06/12/13/14/19/22`) and Python/OpenSSL baseline timing (~0.32 s/derivation on reference host); fixed suite design and KATs specified.
-- **Pending (conditional release gate):** Go `x/crypto/scrypt` benchmark and peak-RSS measurement on reference host and oldest target device (ASM-02/TGT-06); Go KAT execution; security sign-off on nonce/AAD/n-k rules. AD-003 is conditional on retiring ASM-02 before format freeze; no Go measurements exist yet. Owner: Maintainer/Security reviewer.
+- **Completed:** Primitive/licence/KDF guidance evidence (`EVD-05/06/12/13/14/19/22`) and Python/OpenSSL baseline timing (~0.32 s/derivation on reference host); fixed suite design and KATs specified; Go `x/crypto/scrypt` real measurements on reference host (TGT-01/02/02b/03/04, QAS-GROWTH-01) and under a verified 512 MiB swap-disabled cgroup cap (TGT-06/QAS-PERF-04 envelope), recorded in `docs/benchmarks.md`; Go KAT execution and sequential-GC/static KDF-pinning tests. See `docs/implementation-notes.md` ticket #5 for commands/tests.
+- **Feasibility passed under tested environment:** AD-003 feasibility condition (no OOM, derivation p95 ≤10 s, create ≤30 s, peak RSS ≤384 MiB) **PASSED** on the reference host under the explicit 512 MiB cgroup cap with swap disabled: derivation p95 0.258909 s, create 2.471729 s, cgroup peak 158.86 MiB, `oom_kill=0`. No kill criterion was triggered; REV-2 is not reopened by these measurements.
+- **Residual / pending (conditional release gate):** The repository does not specify a distinct physical oldest-target device hardware model; the constrained run is reference-host CPU/OS with a verified memory cap, not emulation of older CPU throughput. Confirm on the designated physical oldest member device before format freeze/release if different hardware is designated (`ASM-02`/`RSK-02`); any later OOM, derivation p95 >10 s, or create >30 s on that device reopens REV-2/AD-003 rather than lowering v1 KDF parameters. Security sign-off on nonce/AAD/n-k rules remains pending. Owner: Maintainer/Security reviewer.
 
 ## Kill criterion
 
@@ -128,5 +139,5 @@ Reopen AD-003 if Go measurements on the oldest target device show OOM or a scryp
 
 ## Revisit trigger
 
-- **REV-2:** Reopen if OWASP scrypt minimum changes, x/crypto deprecates/patches scrypt, reference-device or oldest-device benchmark violates TGT-06, or Argon2id/new suite is required. Owned by Security reviewer, reviewed 2027-06-30 or on guidance/benchmark event.
+- **REV-2:** Reopen if OWASP scrypt minimum changes, x/crypto deprecates/patches scrypt, reference-device or oldest-device benchmark violates TGT-06, a designated physical oldest target device OOMs/exceeds derivation p95 10 s or create 30 s, or Argon2id/new suite is required. Owned by Security reviewer, reviewed 2027-06-30 or on guidance/benchmark event. Reference-host and 512 MiB-capped reference-host measurements are recorded in `docs/benchmarks.md`; physical oldest-device confirmation remains a residual release-gate item if such hardware is designated.
 - **If reopened, the question is:** Which fixed suite/profile meets current guidance within the oldest target device envelope as a new format version?

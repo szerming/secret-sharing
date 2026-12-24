@@ -581,3 +581,155 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/opencode/familyvault-t4-l
   Core `NormalizePassphrase` rejects CR/LF and every Unicode control code point.
 - Supply-chain release artifacts (`THIRD_PARTY_NOTICES.md`, SBOM/govulncheck CI,
   Q-002 licence selection) remain release-gate items under tickets #7–#10.
+
+---
+
+# Performance, Resource Bounds, and Oldest-Device Feasibility — Ticket #5
+
+This section records the ticket #5 implementation, tests, benchmark harness,
+real measured evidence, and verification commands. Measured benchmark tables,
+host/build details, methodology, target pass/fail per TGT/QAS, and residual
+risks are recorded in `docs/benchmarks.md`. No manual recovery/backup drill,
+non-Linux runtime PTY run, or physical distinct oldest-device run is claimed.
+
+## Scope implemented
+
+- **Boundary/resource core tests** (`vault/boundary_resource_test.go`):
+  - `TestMaxSecretBoundaryEndToEndRealScrypt`: exact 1 MiB secret through
+    public `Create`, `Unlock` of all three pairs, `SelfTest`, `Rotate`, and
+    old/new-generation `Unlock` with the real pinned scrypt suite. Asserts each
+    artifact is 1,398,436 bytes (≤1.5 MiB target, ≤2 MiB format max), exact
+    ciphertext length `1,048,592 = secret + 16`, exact secret bytes, vault ID
+    preservation, generation increment, and old artifacts unchanged.
+  - `TestGrowthBoundsRejectedBeforeKDFAndPublication`: 0 and 1 MiB+1 secrets
+    rejected by `createWith` before any KDF call/random draw/artifact return;
+    max-size fast create yields exact `MaxCiphertextBytes`; ciphertext max+1
+    artifact rejected structurally before KDF in unlock/rotate/selftest with
+    zero KDF calls.
+  - `TestSequentialKDFGCAndBoundedReclamation`: wraps the KDF for create (9),
+    unlock (2), selftest (3), and rotate (11) to assert no overlapping
+    derivation, exact derivation counts, forced GC count ≥ derivation count,
+    all derived keys zeroed, and all owned normalized passphrases zeroed.
+  - `TestProductionOperationsUsePinnedKDFOnly`: static AST/source check that
+    every exported core operation (Create/Unlock/UnlockWithPrompter/Rotate/
+    RotateWithPrompter/SelfTest) passes `deriveWrappingKey`, the only
+    `scrypt.Key` call is in `kdf.go` with exactly `ScryptN`, `ScryptR`,
+    `ScryptP`, `ScryptKeyLen`, `releaseDerivedKey` calls `runtime.GC()` and
+    `debug.FreeOSMemory()`, and core production code starts no goroutines.
+- **CLI boundary test** (`cmd/familyvault/pty_linux_boundary_test.go`):
+  - `TestCLIBoundaryOneMiBEndToEndAndOverLimitRejected`: real CLI PTY
+    create/unlock/selftest/rotate on a 1 MiB binary secret (0600, exact bytes,
+    artifact sizes/ciphertext relation, bounded child peak RSS <=256 MiB for
+    all four operations, rotated old artifacts unchanged), plus 1 MiB+1
+    named-file and piped-stdin create rejection with exit 1, zero stdout, zero
+    prompts, zero output files, and zero temp files.
+- **Bounded reclamation improvement** (`vault/kdf.go`):
+  - `releaseDerivedKey` now calls `runtime.GC()` followed by
+    `debug.FreeOSMemory()`. An initial benchmark observation showed create/rotate
+    CLI peak RSS transiently up to ~272/268 MiB because freed ~128 MiB scrypt
+    scratch pages remained resident; returning unused spans to the OS after
+    each sequential derivation reduced measured create/rotate/selftest peaks to
+    153.84/161.44/150.95 MiB and constrained cgroup peak to 158.86 MiB, with
+    latency still far inside targets (create p95 2.544 s, rotate p95 3.148 s).
+    The KDF suite/constants are unchanged; sequential derivations and
+    zeroization behavior are unchanged.
+- **Benchmark harness** (`cmd/familyvault-bench`, clearly non-product tooling;
+  no new dependencies):
+  - `main.go` + `pty_linux.go`/`bench_other.go` (portable compile; Linux PTY
+    runtime). Measures real CLI create/unlock/rotate/selftest through PTY prompts
+    with 1 MiB published artifacts, 1 warm-up + 30 samples, total wall-clock
+    and after-last-prompt timings, nearest-rank p95 (29th of 30) and max,
+    per-child wait4 rusage max-RSS, per-derivation + sequential GC/RSS
+    microbenchmark, 1 MiB growth/size checks, and a `constrained` mode for the
+    512 MiB cgroup envelope (10 sequential derivations + create/unlock, reads
+    cgroup `memory.max`/`memory.swap.max`/`memory.peak`/`memory.events`).
+  - Records date, commit/dirty status, Go version, build settings, CLI sha256,
+    host/OS/CPU/RAM/swap/loadavg, artifact sizes, and outputs summary + full JSON.
+    Uses only deterministic benchmark pattern/dummy passphrases; never records
+    secrets or passphrases.
+- **Real benchmark evidence** (`docs/benchmarks.md`):
+  - Reference host full run (commit `f09e8c7` + uncommitted ticket #5 changes,
+    Go 1.27.5, `CGO_ENABLED=0`, loadavg ~1.1–1.7): unlock p95 0.619689 s /
+    max 0.625356 s; create p95 2.544196 s / max 2.549539 s; rotate p95
+    3.148177 s / max 3.185237 s; selftest p95 0.929972 s / max 0.942977 s;
+    first-10 peak RSS 153.84 MiB create / 143.09 MiB unlock (all ops ≤161.44
+    MiB); per-derivation p95 0.266747 s, post-GC RSS 5.08–5.25 MiB, VmHWM
+    136.64 MiB; artifacts 1,398,436 bytes, ciphertext 1,048,592 bytes; 1 MiB+1
+    rejected exit 1 with 0 files/prompts.
+  - Constrained run under `systemd-run --user --scope -p MemoryMax=512M
+    -p MemorySwapMax=0 -p MemoryAccounting=yes`: actual `memory.max=536870912`
+    (512.0 MiB), `memory.swap.max=0`, `memory.peak=166,580,224` (158.86 MiB),
+    `oom_kill=0`; 10 sequential derivations p95 0.258909 s, create 2.471729 s,
+    unlock 0.596857 s, child peak RSS 151.41/141.34 MiB, derivation VmHWM
+    136.39 MiB. AD-003 feasibility condition explicitly PASSED under this
+    tested reference-host + 512 MiB cap environment; no REV-2 reopen triggered.
+    The repository does not specify a distinct physical oldest-device model;
+    old-CPU hardware remains residual `ASM-02`/`RSK-02` risk, not faked.
+- **Register/docs updates:** `docs/benchmarks.md`,
+  `docs/architecture/family-recovery-vault/decisions/AD-003-aead-kdf-suite.md`
+  (verification status/confirmation/revisit note),
+  `docs/architecture/family-recovery-vault/registers/uncertainty.md`
+  (`ASM-02`/`RSK-02` evidence note), `docs/operations.md` (FM-36 and
+  not-yet-executed list), `docs/fmea-verification-matrix.md` (FM-09/FM-26/
+  FM-36, header command), and this section.
+
+## Verification commands and results
+
+Run from the repository root:
+
+```sh
+export PATH=/usr/local/go/bin:$PATH
+
+go vet ./...
+# clean (no output)
+
+CGO_ENABLED=0 go test ./... -count=1 -timeout 480s
+# ok familyvault/cmd/familyvault 37.662s
+# ? familyvault/cmd/familyvault-bench [no test files]
+# ok familyvault/internal/storage 0.614s
+# ok familyvault/internal/termui 0.004s
+# ok familyvault/vault 15.751s
+
+go mod verify
+# all modules verified
+
+CGO_ENABLED=0 go build -o /tmp/opencode/familyvault-bench-cli ./cmd/familyvault
+CGO_ENABLED=0 go build -o /tmp/opencode/familyvault-bench ./cmd/familyvault-bench
+/tmp/opencode/familyvault-bench -cli /tmp/opencode/familyvault-bench-cli \
+  -mode full -samples 30 -warmup 1 -json /tmp/opencode/bench-full.json
+# ALL_PASS=true (numbers recorded in docs/benchmarks.md)
+
+systemd-run --user --scope -p MemoryMax=512M -p MemorySwapMax=0 \
+  -p MemoryAccounting=yes -q \
+  /tmp/opencode/familyvault-bench -cli /tmp/opencode/familyvault-bench-cli \
+  -mode constrained -warmup 1 -json /tmp/opencode/bench-constrained.json
+# ALL_PASS=true; cgroup memory.max=536870912, swap.max=0, memory.peak=158.86 MiB, oom_kill=0
+
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o /tmp/opencode/familyvault-t5.exe ./cmd/familyvault
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o /tmp/opencode/familyvault-t5-darwin ./cmd/familyvault
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/opencode/familyvault-t5-linux ./cmd/familyvault
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o /tmp/opencode/familyvault-bench-t5.exe ./cmd/familyvault-bench
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o /tmp/opencode/familyvault-bench-t5-darwin ./cmd/familyvault-bench
+# all cross-compiles succeeded (compiled only; Linux PTY runtime tests/benchmark executed here)
+```
+
+Target results: TGT-01, TGT-02, TGT-02b, TGT-03, TGT-04, QAS-GROWTH-01 all
+PASS; TGT-06/QAS-PERF-04/AD-003 feasibility PASSED under the tested 512 MiB
+swap-disabled cgroup reference environment with physical older-hardware and
+actual OS OOM-kill-drill limitations recorded in `docs/benchmarks.md`,
+`docs/operations.md`, and `uncertainty.md`.
+
+## Residual / deferred items (not claimed by #5)
+
+- No distinct physical oldest-device model was provided; constrained run is
+  reference host hardware under a verified 512 MiB memory cap, not old-CPU
+  emulation. Confirm on the designated physical oldest member device if one is
+  identified; any TGT-06 kill-criterion breach reopens REV-2/AD-003.
+- Actual OS OOM-kill injection/pressure drill was not run; allocation/KDF
+  failure paths and crash/partial-publication are covered by existing injected
+  tests, and no OOM occurred under the 512 MiB cap.
+- TGT-05 passphrase UX transcript counts are covered by existing PTY tests
+  (#2/#3), not by the benchmark harness; no new claim added.
+- Manual recovery/backup-restore/partial-fork drills, Windows/macOS runtime
+  PTY/benchmark, release packaging/notices/SBOM/govulncheck remain tickets
+  #6–#10 as recorded in `docs/operations.md`.

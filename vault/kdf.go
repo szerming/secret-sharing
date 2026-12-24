@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"runtime/debug"
 
 	"golang.org/x/crypto/scrypt"
 )
@@ -37,6 +38,12 @@ func releaseDerivedKey(key []byte) {
 		zeroBytes(key)
 	}
 	runtime.GC()
+	// The scrypt scratch allocation is large (~128 MiB) and belongs to the Go
+	// heap. Return unused spans to the OS after collection so the next
+	// sequential derivation does not transiently overlap resident pages from
+	// the previous scratch allocation; this keeps peak RSS bounded on
+	// constrained devices.
+	debug.FreeOSMemory()
 }
 
 // readRandom fills dst with io.ReadFull from the given source. Any error or

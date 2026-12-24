@@ -55,3 +55,20 @@ that would reopen it.
   "revisit the architecture".
 - Retire items; do not delete them. Move a retired assumption to the bottom with
   its evidence and date.
+
+## Ticket #5 benchmark evidence update (2026-12-24)
+
+- `ASM-02` (≥512 MiB available): the reference host under an explicit verified
+  `systemd-run --user --scope -p MemoryMax=512M -p MemorySwapMax=0` cgroup cap
+  completed 10 sequential derivations, 1 MiB CLI create, and 1 MiB CLI unlock
+  without OOM (derivation p95 0.258909 s, create 2.471729 s, cgroup peak
+  158.86 MiB, `oom_kill=0`). The repository does not specify a distinct
+  physical oldest member device model; the assumption is **not retired for
+  unidentified older hardware** and remains a release-gate confirmation item
+  (`ASM-02`/`RSK-02`) if such a device is designated. Evidence:
+  `docs/benchmarks.md`, `docs/implementation-notes.md` ticket #5.
+- `RSK-02` (128 MiB scrypt may be slow/fail on old devices): reference-host
+  TGT-01/02/02b/03/04 and constrained 512 MiB envelope measurements passed
+  with wide margin; physical older-CPU latency risk remains open and any
+  TGT-06 kill-criterion breach reopens `REV-2`/AD-003. No KDF parameters were
+  lowered.

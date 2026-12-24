@@ -119,11 +119,18 @@ redirect to a new/controlled path.
 
 Mitigation: minimum supported recovery environment is ≥512 MiB available to
 the process; use another device if allocation fails/OOMs. Derivation is
-sequential with inter-derivation GC and allocation/KDF errors abort before any
-secret stdout or final publication, leaving old artifacts untouched. If a
-constrained target cannot meet targets, reopen REV-2/ADR-003 for a v2 suite; do
-not lower v1 KDF parameters per artifact. No oldest-device/OOM benchmark run is
-claimed here (ticket #5).
+sequential with inter-derivation `runtime.GC()` + `debug.FreeOSMemory()` and
+allocation/KDF errors abort before any secret stdout or final publication,
+leaving old artifacts untouched. Ticket #5 measured the real 1 MiB CLI
+operations on the reference host at ≤161.44 MiB peak RSS (TGT-03 target
+256 MiB; create/unlock first-10 max 153.84 MiB), and a reference host under an
+explicit 512 MiB swap-disabled cgroup cap completed 10 sequential derivations
+(p95 0.258909 s), create (2.471729 s), and unlock (0.596857 s) with cgroup peak
+158.86 MiB and `oom_kill=0` (see `docs/benchmarks.md`). Physical oldest-device
+CPU/RAM identity is not specified in the repository and remains an empirical
+residual (`ASM-02`/`RSK-02`); an actual OS OOM kill was not injected. If a
+constrained designated target cannot meet targets, reopen REV-2/ADR-003 for a
+v2 suite; do not lower v1 KDF parameters per artifact.
 
 ## Operational requirements summary (spec §13)
 
@@ -159,12 +166,15 @@ claimed here (ticket #5).
 
 ## Not yet executed / tracked elsewhere
 
-These are explicitly **not** claimed as completed by ticket #4:
+These are explicitly **not** claimed as completed by ticket #4/#5:
 
 - timed two-member recovery drill, backup/restore DR drill, and synthetic
   partial-set/fork drill (operational evidence under tickets #7/#8);
-- Go benchmarks, p95 latency, peak RSS, oldest-device TGT-06 runs, and OOM
-  simulation (ticket #5);
+- Go benchmarks, p95 latency, and peak RSS were measured under ticket #5 and
+  recorded in `docs/benchmarks.md`; a physical distinct oldest-device model
+  was not specified, so the ≥512 MiB envelope was tested on the reference host
+  under an explicit swap-disabled cgroup cap (residual `ASM-02`/`RSK-02`), and
+  an actual OS OOM-kill drill was not run;
 - macOS/Windows runtime PTY tests; only Linux PTY tests ran here and
   `windows/amd64` + `darwin/arm64` cross-compiles were verified (ticket #6);
 - full operator SOP, release packaging, archival exit bundle, SBOM/licence
