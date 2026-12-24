@@ -665,6 +665,8 @@ func TestScriptsAndNoReplace(t *testing.T) {
 		"scripts/check-platforms.sh",
 		"scripts/interop.sh",
 		"scripts/run-drills.sh",
+		"scripts/validate-semver.sh",
+		"scripts/generate-release-notes.sh",
 	}
 	for _, rel := range scripts {
 		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel)))

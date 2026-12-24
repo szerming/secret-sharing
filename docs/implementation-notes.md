@@ -1321,3 +1321,117 @@ scripts/interop.sh
   estimates; scheduled annual custody/handover/archival review, quarterly
   non-revocation audit, monthly advisory cadence, and production rotation 3/3
   record remain pending.
+
+## Ticket #9: Manual GitHub Actions release workflow
+
+Implemented (local files/tests only; not committed/closed by subagent, no
+hosted workflow dispatched, no tag or GitHub Release created):
+
+- `.github/workflows/release.yml`: manual-only `workflow_dispatch` workflow
+  with `tag` input; top-level `contents: read`, final `release` job
+  `contents: write`. Job chain `preflight → verify → build → release`
+  (`build` needs `verify`; tests pass before artifacts are generated).
+  - `preflight` rejects non-`refs/heads/main` dispatch, invalid SemVer, and
+    existing local/remote tag (`git check-ref-format`, `git ls-remote`).
+  - `verify` runs `go mod verify`, `go vet ./...`,
+    `CGO_ENABLED=0 go test ./... -count=1 -timeout 480s`,
+    `scripts/check-platforms.sh --no-tests`, `scripts/interop.sh`, pinned
+    `govulncheck@v1.11.0`, and `scripts/verify-supply-chain.sh`.
+  - `build` runs `scripts/build-release.sh --reproduce`, generates release
+    notes, stages binaries `linux/amd64`, `darwin/arm64`, `windows/amd64`,
+    `LICENSE`, `THIRD_PARTY_NOTICES.md`, `SBOM.json`, `module-graph.txt`,
+    `build-info.json`, `RELEASE_NOTES.md`, combined `SHA256SUMS`, and
+    per-asset `<asset>.sha256`; uploads `release-assets` artifact.
+  - `release` re-verifies main ref/HEAD/`origin/main`, tag absence, release
+    absence, and `SHA256SUMS`; creates/pushes annotated tag at checked-out
+    `main` HEAD; publishes via `gh release create --verify-tag --notes-file`
+    with all assets (`--prerelease` for prerelease tags), fail-closed on
+    existing tag/release.
+- `scripts/validate-semver.sh`: strict `vMAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]`
+  validation (no leading zeros in numeric core/prerelease identifiers;
+  `--is-prerelease` mode), tested for valid/invalid/prerelease cases.
+- `scripts/generate-release-notes.sh`: deterministic Markdown notes from git
+  history (version, target commit, previous SemVer tag or first-release all
+  history, commit range/count, per-revision changes, verification summary);
+  atomic file write, `--previous-tag` override, fails closed on invalid tags.
+- `internal/releasecheck/automation_test.go`: asserts manual-only workflow,
+  test-before-build dependency, read/write permission split, pinned actions,
+  asset/checksum/release-notes presence, main/tag guards, `gh release create`;
+  executes SemVer validation tests and temp-git-repo release-notes tests
+  (previous tag range, deterministic output, first release, failure cases).
+  `internal/releasecheck/release_test.go` script list updated.
+- `docs/release.md` §5 updated with manual invocation (UI and `gh workflow
+  run --ref main -f tag=...`), token/permissions requirements, SemVer rules,
+  pre-release test gate, job ordering, assets/checksums/release notes, local
+  checks, and explicit note that hosted execution requires Actions + human
+  dispatch and has not been run. Q-003 public-distribution gate still applies.
+
+### Verification commands and results (Linux host, ticket #9)
+
+```sh
+export PATH=/usr/local/go/bin:$PATH
+export CGO_ENABLED=0
+
+go mod verify
+# all modules verified
+
+go vet ./...
+# clean (no output)
+
+CGO_ENABLED=0 go test ./... -count=1 -timeout 480s
+# ok familyvault/cmd/familyvault 43.475s
+# ?  familyvault/cmd/familyvault-bench [no test files]
+# ?  familyvault/cmd/familyvault-interop [no test files]
+# ok familyvault/internal/interop 6.912s
+# ok familyvault/internal/releasecheck 0.376s
+# ok familyvault/internal/storage 0.624s
+# ok familyvault/internal/termui 0.006s
+# ok familyvault/vault 15.782s
+
+bash -n scripts/*.sh
+# clean
+
+# Python YAML parse of .github/workflows/release.yml (BaseLoader)
+# top keys: name, on, permissions, concurrency, jobs; on: workflow_dispatch;
+# jobs: preflight(read) -> verify(read, needs preflight) ->
+# build(read, needs verify) -> release(write, needs [preflight, verify, build])
+
+scripts/check-platforms.sh --no-tests
+# CHECK_PLATFORMS_OK: native tests skipped; all three targets built and
+# test-compiled (6 test packages per target, CGO_ENABLED=0)
+
+scripts/interop.sh
+# INTEROP_OK
+
+scripts/build-release.sh --reproduce
+# linux/amd64 df7fe4d2600e1ed033076c04df5cb4594a99c1332992cafeefcda926256ca56f
+# darwin/arm64 a1ac96d1b88f5d994ffa18ffd91cfb079a8d99b8d136c5ba528ff1c38f3bdf35
+# windows/amd64 b9eb46e6ebe7d827c6b3f54ca723a9d095d5e1c38e57cfc29d21a737492a40e1
+# all three REPRODUCIBLE; release/SHA256SUMS verified; RELEASE_BUILD_OK
+
+PATH="/usr/local/go/bin:/tmp/opencode/gobin:$PATH" scripts/verify-supply-chain.sh
+# go mod verify OK; tidy no diff; releasecheck ok; vet clean; no net/* deps;
+# SKIP Go archive hash check (GO_ARCHIVE_DIR unset);
+# govulncheck@v1.11.0 No vulnerabilities found.; SUPPLY_CHAIN_OK
+
+# Local staging simulation of build-job asset generation in /tmp:
+# generate-release-notes.sh v1.0.0 + flat SHA256SUMS + per-asset .sha256
+# + sha256sum -c SHA256SUMS -> all OK (no tag/release created)
+```
+
+### Not run / unresolved (ticket #9)
+
+- No GitHub Actions hosted run was triggered; no semver tag was created and no
+  GitHub Release/assets were published. Requires repository Actions, a
+  human maintainer dispatching `.github/workflows/release.yml` on `main`, and
+  an allowed `contents: write` `GITHUB_TOKEN` policy.
+- Public distribution remains **NOT approved** under Q-003
+  (`docs/licensing.md`, `docs/release-gate/2026-12-24.md`); dispatching this
+  workflow publishes public release assets and must not be done until that
+  gate and the other open release-gate blockers are resolved.
+- Workflow `gh release create` failure after tag push leaves the pushed tag in
+  place and reruns fail closed; recovery requires reviewed manual cleanup (no
+  overwrite/force behavior is implemented).
+- Workflow YAML is syntax-validated with Python YAML and statically tested by
+  `internal/releasecheck`; GitHub-side expression/runner behavior remains
+  unobserved until an authorized hosted run.

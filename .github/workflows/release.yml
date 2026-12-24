@@ -1,0 +1,260 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'SemVer tag to create on main and release, e.g. v1.2.3 (supports -prerelease and +build)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: Validate manual dispatch on main and semver tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.validate.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate main ref, semver input, and unused tag
+        id: validate
+        env:
+          TAG_INPUT: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE:-}" != "branch" || "${GITHUB_REF_NAME:-}" != "main" || "${GITHUB_REF:-}" != "refs/heads/main" ]]; then
+            echo "error: release workflow must be manually dispatched on refs/heads/main (got ref=${GITHUB_REF:-unset} type=${GITHUB_REF_TYPE:-unset} name=${GITHUB_REF_NAME:-unset})" >&2
+            exit 1
+          fi
+          TAG="$(scripts/validate-semver.sh "$TAG_INPUT")"
+          if ! git check-ref-format "refs/tags/$TAG"; then
+            echo "error: tag is not a valid git ref: $TAG" >&2
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "error: tag already exists locally: $TAG (releases never overwrite tags)" >&2
+            exit 1
+          fi
+          if ! REMOTE_TAG_LINE="$(git ls-remote --tags origin "refs/tags/$TAG")"; then
+            echo "error: failed to query remote tags" >&2
+            exit 1
+          fi
+          if [[ -n "$REMOTE_TAG_LINE" ]]; then
+            echo "error: tag already exists on origin: $TAG (releases never overwrite tags)" >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Validated release tag $TAG for main at $(git rev-parse HEAD)"
+
+  verify:
+    name: Pre-release verification gate (tests and supply chain)
+    needs: preflight
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify pinned modules
+        run: go mod verify
+      - name: Vet
+        run: go vet ./...
+      - name: Headless tests (CGO_ENABLED=0)
+        run: CGO_ENABLED=0 go test ./... -count=1 -timeout 480s
+      - name: Cross-platform build and test compilation (tests already ran)
+        run: scripts/check-platforms.sh --no-tests
+      - name: Interoperability harness
+        run: scripts/interop.sh
+      - name: Install pinned govulncheck v1.11.0
+        run: GOBIN="$RUNNER_TEMP/gobin" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+      - name: Supply-chain, licence, SBOM, and vulnerability gate
+        env:
+          GOVULNCHECK: ${{ runner.temp }}/gobin/govulncheck
+        run: |
+          "$GOVULNCHECK" -version
+          scripts/verify-supply-chain.sh
+
+  build:
+    name: Build reproducible release artifacts
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - name: Build, verify checksums, and reproduce binaries
+        run: scripts/build-release.sh --reproduce
+      - name: Generate release notes and stage release assets
+        env:
+          TAG: ${{ needs.preflight.outputs.tag }}
+          VERIFICATION_SUMMARY: |
+            Pre-release verification gate passed in GitHub Actions run ${{ github.run_id }} for commit ${{ github.sha }}:
+            - `go mod verify`
+            - `go vet ./...`
+            - `CGO_ENABLED=0 go test ./... -count=1 -timeout 480s`
+            - `scripts/check-platforms.sh --no-tests`
+            - `scripts/interop.sh`
+            - `scripts/verify-supply-chain.sh` (including pinned `govulncheck@v1.11.0`)
+            Binaries were built and reproduced with `scripts/build-release.sh --reproduce`.
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          cp dist/familyvault-linux-amd64 release-assets/
+          cp dist/familyvault-darwin-arm64 release-assets/
+          cp dist/familyvault-windows-amd64.exe release-assets/
+          cp LICENSE THIRD_PARTY_NOTICES.md release-assets/
+          cp release/SBOM.json release-assets/SBOM.json
+          cp release/module-graph.txt release-assets/module-graph.txt
+          cp release/build-info.json release-assets/build-info.json
+          scripts/generate-release-notes.sh \
+            --tag "$TAG" \
+            --output release-assets/RELEASE_NOTES.md \
+            --verification-summary "$VERIFICATION_SUMMARY"
+          (
+            cd release-assets
+            sha256sum \
+              familyvault-linux-amd64 \
+              familyvault-darwin-arm64 \
+              familyvault-windows-amd64.exe \
+              LICENSE \
+              THIRD_PARTY_NOTICES.md \
+              SBOM.json \
+              module-graph.txt \
+              build-info.json \
+              RELEASE_NOTES.md | LC_ALL=C sort -k2 > SHA256SUMS
+            for asset in \
+              familyvault-linux-amd64 \
+              familyvault-darwin-arm64 \
+              familyvault-windows-amd64.exe \
+              LICENSE \
+              THIRD_PARTY_NOTICES.md \
+              SBOM.json \
+              module-graph.txt \
+              build-info.json \
+              RELEASE_NOTES.md; do
+              sha256sum "$asset" > "$asset.sha256"
+            done
+            sha256sum -c SHA256SUMS
+          )
+          ls -la release-assets
+      - name: Upload release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Tag main and publish GitHub Release
+    needs: [preflight, verify, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.preflight.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets
+      - name: Verify main commit, tag absence, and staged assets
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE:-}" != "branch" || "${GITHUB_REF_NAME:-}" != "main" || "${GITHUB_REF:-}" != "refs/heads/main" ]]; then
+            echo "error: release job must run for refs/heads/main (got ref=${GITHUB_REF:-unset} type=${GITHUB_REF_TYPE:-unset} name=${GITHUB_REF_NAME:-unset})" >&2
+            exit 1
+          fi
+          scripts/validate-semver.sh "$TAG" >/dev/null
+          HEAD_SHA="$(git rev-parse HEAD)"
+          if [[ "$HEAD_SHA" != "${GITHUB_SHA:-}" ]]; then
+            echo "error: checked-out HEAD $HEAD_SHA does not match workflow commit ${GITHUB_SHA:-unset}" >&2
+            exit 1
+          fi
+          git fetch --no-tags origin main
+          MAIN_SHA="$(git rev-parse origin/main)"
+          if ! git merge-base --is-ancestor "$HEAD_SHA" "$MAIN_SHA"; then
+            echo "error: checked-out commit $HEAD_SHA is not on origin/main ($MAIN_SHA)" >&2
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            echo "error: tag already exists locally: $TAG" >&2
+            exit 1
+          fi
+          if ! REMOTE_TAG_LINE="$(git ls-remote --tags origin "refs/tags/$TAG")"; then
+            echo "error: failed to query remote tags" >&2
+            exit 1
+          fi
+          if [[ -n "$REMOTE_TAG_LINE" ]]; then
+            echo "error: tag already exists on origin: $TAG" >&2
+            exit 1
+          fi
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            echo "error: GitHub Release already exists for $TAG (releases never overwrite)" >&2
+            exit 1
+          fi
+          if [[ ! -s release-assets/RELEASE_NOTES.md || ! -s release-assets/SHA256SUMS ]]; then
+            echo "error: staged release assets are incomplete" >&2
+            exit 1
+          fi
+          (cd release-assets && sha256sum -c SHA256SUMS)
+          echo "HEAD_SHA=$HEAD_SHA" >> "$GITHUB_ENV"
+          echo "Verified release $TAG targets main commit $HEAD_SHA"
+      - name: Create and push annotated tag at checked-out main commit
+        run: |
+          set -euo pipefail
+          git tag -a "$TAG" -m "familyvault $TAG" "$HEAD_SHA"
+          git push origin "refs/tags/$TAG"
+      - name: Publish GitHub Release with binaries, checksums, and release notes
+        run: |
+          set -euo pipefail
+          ARGS=(
+            release create "$TAG"
+            --repo "$GH_REPO"
+            --title "familyvault $TAG"
+            --notes-file release-assets/RELEASE_NOTES.md
+            --verify-tag
+          )
+          set +e
+          scripts/validate-semver.sh --is-prerelease "$TAG"
+          status=$?
+          set -e
+          case "$status" in
+            0) ARGS+=(--prerelease) ;;
+            1) ;;
+            *)
+              echo "error: semver prerelease check failed with status $status" >&2
+              exit "$status"
+              ;;
+          esac
+          gh "${ARGS[@]}" release-assets/*
