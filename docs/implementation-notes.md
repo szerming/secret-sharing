@@ -1158,7 +1158,7 @@ CI workflow run, or public distribution is claimed.
   - `vault/shamir_test.go`: `TestShamirDifferential1000Vectors` fails closed
     (`t.Fatal`) if neither `python3` nor `python` exists instead of skipping.
     `.github/workflows/ci.yml` platform-tests matrix now runs
-    `actions/setup-python@v5` so Python is present on Linux/macOS/Windows CI.
+    `actions/setup-python@v7` so Python is present on Linux/macOS/Windows CI.
   - `vault/boundary_resource_test.go`: `TestMaxSecretBoundaryEndToEndRealScrypt`
     now asserts exact `1,398,436`-byte artifacts (create and rotate) as well as
     target/format/ciphertext bounds, aligning FMEA FM-26 evidence.
@@ -1311,7 +1311,7 @@ scripts/interop.sh
   (`ASM-02`/`RSK-02` open).
 - No macOS/Windows runtime PTY/console execution, no six ordered cross-OS
   pairs, and no CI workflow run observed locally; CI changes
-  (`govulncheck@v1.11.0`, `actions/setup-python@v5`) are config/compile-checked
+  (`govulncheck@v1.11.0`, `actions/setup-python@v7`) are config/compile-checked
   only until an actual run is reported.
 - No public distribution made and Q-003 public-redistribution sign-off not
   recorded; public distribution remains **NOT approved** (private source-built

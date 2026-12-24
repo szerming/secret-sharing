@@ -857,7 +857,7 @@ func TestTicket8ReviewsDrillsSignoffAndGate(t *testing.T) {
 	ci := readFile(t, filepath.Join(root, ".github", "workflows", "ci.yml"))
 	requireContains(t, ".github/workflows/ci.yml", ci,
 		"govulncheck@v1.11.0", "govulncheck\" ./...",
-		"actions/setup-python@v5")
+		"actions/setup-python@v7")
 	// Register updates: retired items and new evidence.
 	unc := readFile(t, filepath.Join(root, "docs", "architecture", "family-recovery-vault", "registers", "uncertainty.md"))
 	requireContains(t, "uncertainty register", unc,

@@ -20,12 +20,12 @@ func TestReleaseWorkflowManualTestGateAndPublish(t *testing.T) {
 		"permissions:",
 		"contents: read",
 		"contents: write",
-		"actions/checkout@v4",
-		"actions/setup-go@v5",
+		"actions/checkout@v7",
+		"actions/setup-go@v7",
 		"go-version: '1.27.5'",
-		"actions/setup-python@v5",
-		"actions/upload-artifact@v4",
-		"actions/download-artifact@v4",
+		"actions/setup-python@v7",
+		"actions/upload-artifact@v7",
+		"actions/download-artifact@v8",
 		"refs/heads/main",
 		"scripts/validate-semver.sh",
 		"git check-ref-format",
@@ -97,11 +97,11 @@ func TestReleaseWorkflowManualTestGateAndPublish(t *testing.T) {
 
 	// Only standard pinned actions/* actions are allowed.
 	allowedUses := map[string]bool{
-		"uses: actions/checkout@v4":          true,
-		"uses: actions/setup-go@v5":          true,
-		"uses: actions/setup-python@v5":      true,
-		"uses: actions/upload-artifact@v4":   true,
-		"uses: actions/download-artifact@v4": true,
+		"uses: actions/checkout@v7":          true,
+		"uses: actions/setup-go@v7":          true,
+		"uses: actions/setup-python@v7":      true,
+		"uses: actions/upload-artifact@v7":   true,
+		"uses: actions/download-artifact@v8": true,
 	}
 	for _, raw := range strings.Split(wf, "\n") {
 		line := strings.TrimSpace(raw)
