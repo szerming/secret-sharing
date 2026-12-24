@@ -1,104 +1,282 @@
 # Family Recovery Vault (`familyvault`)
 
-`familyvault` is a small, offline, pure-Go CLI and importable Go package that
-protects **one opaque secret byte sequence** with **2-of-3 in-person threshold
-recovery**. It is designed for a family recovery ceremony: three members each
-hold a separate member artifact and a private passphrase, and any **two
-distinct** members together (on one trusted device) can recover the exact
-secret. There is no server, network access, daemon, configuration file, state
-file, lockout state, telemetry, or automatic backup.
+`familyvault` is an offline tool for protecting one secret with the agreement of
+three family members. It is not a password manager and not a shared cloud
+vault. It is intended for an in-person recovery ceremony:
 
-**Status (honest snapshot):** the v1 artifact format and cryptography are
-**frozen** (format-freeze decision 2026-12-24), but **public distribution is
-GATED — NOT APPROVED**. The current mode is private, source-built family use.
-Remaining blockers include Q-003 public-redistribution sign-off, non-Linux
-runtime/CI/manual evidence, a real human non-technical usability drill,
-physical oldest-device evidence, an actual OS OOM-kill drill, and scheduled
-operational cadences. See [`docs/release-gate/2026-12-24.md`](docs/release-gate/2026-12-24.md)
-and [`docs/release-gate/2026-12-24-format-freeze.md`](docs/release-gate/2026-12-24-format-freeze.md).
+- three members each keep a different member artifact and remember one
+  passphrase;
+- any two members can recover the secret together; and
+- one member cannot recover it alone.
 
-## Overview
+The tool runs entirely on the chosen device. It has no server, account, network
+connection, configuration file, background service, or automatic backup.
 
-- **Secret:** exactly one opaque byte sequence, **1 byte to 1,048,576 bytes
-  (1 MiB)** inclusive. The bytes are returned exactly as stored: no
-  normalization, no added newline, and no text encoding. A text secret is
-  simply its UTF-8 bytes; arbitrary binary data is supported.
-- **Members and artifacts:** three reusable member roles identified only by
-  member index `1`, `2`, or `3`. Each member artifact is a self-contained strict
-  JSON v1 file containing the public vault ID, generation, member index, the
-  common encrypted payload, and that member's wrapped share. Artifacts contain
-  no names, labels, timestamps, checksums, KDF parameters, or plaintext.
-- **Threshold recovery:** any two distinct member artifacts from the same vault
-  ID and generation, together with those two members' passphrases, recover the
-  vault. One artifact alone contains one wrapped Shamir share and the encrypted
-  payload, neither of which reveals the secret or another member's share.
-- **Cryptography:** fresh 32-byte data encryption key (DEK) per generation;
-  AES-256-GCM payload encryption; in-tree fixed-x `x=1,2,3` GF(2^8) (modulus
-  `0x11B`) Shamir 2-of-3 split of the DEK; per-member share wrapping with
-  AES-256-GCM under a key derived by fixed scrypt (`N=2^17`, `r=8`, `p=1`,
-  `keyLen=32`) from that member's NFC-normalized passphrase and a fresh 16-byte
-  salt.
-- **Offline and stateless:** no network packages are imported, no runtime
-  configuration exists, and passphrases are accepted only through hidden
-  prompts on the controlling terminal. The CLI has commands `create`, `unlock`,
-  `rotate`, `selftest`, `version`, and `help`.
-- **Current distribution status:** `LICENSE` is BSD-3-Clause, third-party
-  notices and an SBOM are present, and release/archival build scripts exist, but
-  public redistribution requires the still-open Q-003 gate. See
-  [`docs/licensing.md`](docs/licensing.md) and
-  [`docs/release-gate/2026-12-24.md`](docs/release-gate/2026-12-24.md).
+## Why this project exists
 
-## Technical details
+Families often keep important instructions or credentials in a place that one
+person can lose, forget, or keep from the others. Putting the secret in a
+shared account or storing all copies together creates the opposite problem:
+one compromise or one person's mistake can expose everything.
 
-This section is intended to give an independent cryptography reviewer enough
-detail to audit the construction and find the normative definitions and
-evidence. The normative contract is
-[`docs/go-implementation-spec.md`](docs/go-implementation-spec.md); canonical
-vocabulary is in [`GLOSSARY.md`](GLOSSARY.md).
-
-### Architecture and package separation
+This project aims to separate custody:
 
 ```text
-cmd/familyvault/          thin CLI entry point and argument/prompt/stdio handling
-  cli.go                  commands, flags, prompt text, exit codes, advisory
-  main.go                 process wiring (TTY detection, exit code)
-internal/termui/          hidden controlling-terminal prompt adapter (Unix/Windows)
-internal/storage/         bounded input reads + no-clobber publication
-internal/interop/         headless fixture/interop tests
-internal/releasecheck/    licence, SBOM, manifest, script, SOP, bundle checks
-vault/                    public core package: all v1 crypto and format logic
-  artifact.go             strict v1 token-level JSON parser and canonical encoder
-  aad.go                  exact domain-separated AAD constructors
-  aead.go                 AES-256-GCM seal/open helpers
-  kdf.go                  fixed scrypt suite, sequential derivation, fail-closed RNG
-  shamir.go               in-tree fixed-x GF(256) 2-of-3 split/combine
-  passphrase.go           NFC normalization, control/limit/distinctness policy
-  create.go               Create + mandatory three-pair pre-write verification
-  unlock.go               Unlock / UnlockWithPrompter / ValidatePair
-  rotate.go               Rotate / RotateWithPrompter
-  selftest.go             SelfTest across all three pairs
-  zero.go                 best-effort clearing of owned mutable slices
-tools/reference_v1.py     independent non-product Python reference/verifier
-cmd/familyvault-interop/  non-product headless interoperability/fixture tool
-cmd/familyvault-bench/    non-product benchmark harness
+One secret
+    + one artifact for member 1
+    + one artifact for member 2
+    + one artifact for member 3
 ```
 
-Rules enforced by the layout and tests:
+Each family member also chooses a passphrase. Recovery requires two different
+member artifacts and both corresponding passphrases on the same trusted device.
+The remaining member, or a thief with only one artifact, does not have enough
+information to recover the secret.
 
-- All cryptography, normalization, format parsing/encoding, AAD construction,
-  Shamir split/combine, and policy live in `vault/`. The CLI does not
-  reimplement or bypass them.
-- `vault/` production code performs no file/terminal/network I/O and imports no
-  `os` file APIs, `os/exec`, `net`, `log`, `math/rand`, or terminal package.
-  Tests may load fixtures with `os`.
-- `internal/termui` is the only package that writes prompts;
-  `internal/storage` is the only package that opens input/output paths for the
-  CLI.
-- There is no package-level mutable cryptographic or RNG state. Randomness and
-  the KDF are injected only through unexported test seams; production entry
-  points always use `crypto/rand.Reader` and the fixed production scrypt call.
-- The module is pure Go (`CGO_ENABLED=0`) and pins Go 1.27.5 and a minimal set
-  of BSD-3-Clause modules.
+The protected value can be text or arbitrary binary data. It can contain from
+1 byte up to 1 MiB. The program returns the exact bytes supplied, without
+adding a newline or changing text encoding.
+
+## The data flow
+
+This is the important high-level flow. The cryptographic component names are
+included for readers who later want to inspect the code.
+
+### 1. Creating a vault
+
+Start with the plaintext secret:
+
+```text
+Plaintext secret
+        |
+        v
+Create a fresh random data encryption key (DEK)
+        |
+        v
+Encrypt the secret with the DEK
+        |
+        v
+Scrambled secret = ciphertext
+```
+
+The DEK is then divided into three pieces, or **shares**:
+
+```text
+DEK
+ |
+ +--> Share 1
+ +--> Share 2
+ +--> Share 3
+```
+
+No single piece reveals the DEK. The split is made so that any two pieces
+reconstruct it.
+
+Next, each family member protects their piece with their passphrase:
+
+```text
+Member 1 passphrase --> wrapping key --> encrypt Share 1
+Member 2 passphrase --> wrapping key --> encrypt Share 2
+Member 3 passphrase --> wrapping key --> encrypt Share 3
+```
+
+The program finally writes three JSON artifacts. They contain the same
+ciphertext, the vault identity, and one member's encrypted share:
+
+```text
+Artifact 1 = ciphertext + encrypted Share 1
+Artifact 2 = ciphertext + encrypted Share 2
+Artifact 3 = ciphertext + encrypted Share 3
+```
+
+Each member gets one artifact and keeps one passphrase. The artifacts do not
+contain the plaintext or names.
+
+### 2. Recovering the secret
+
+Two members meet at a trusted device and enter their passphrases:
+
+```text
+Artifact 1 + passphrase 1  --> open encrypted Share 1
+Artifact 3 + passphrase 3  --> open encrypted Share 3
+                                |
+                                v
+                        Combine Share 1
+                        and Share 3
+                                |
+                                v
+                        Reconstruct the DEK
+                                |
+                                v
+                    Decrypt the ciphertext
+                                |
+                                v
+                    Exact original secret
+```
+
+The program requires two different member roles from the same vault generation.
+Any pair works: 1 and 2, 1 and 3, or 2 and 3.
+
+If a passphrase is wrong, the share it protects cannot be opened. If an artifact
+is damaged or mixed with a different vault, recovery fails. The tool reports a
+generic decryption error and does not return partial plaintext.
+
+### 3. Rotating and testing
+
+The `rotate` command repeats recovery using two old artifacts and passphrases,
+then creates a new generation of three artifacts for the same vault. It uses:
+
+- a fresh DEK;
+- a fresh random split;
+- fresh protection for every share; and
+- three new passphrases.
+
+Rotation improves custody of the same secret, but it does not revoke old copies
+of the secret or old artifacts. If the secret itself may have been exposed,
+create a completely new vault with a new secret and new vault identity.
+
+The `selftest` command asks for all three passphrases once and verifies that
+members 1 and 2, 1 and 3, and 2 and 3 can recover the secret. It does not print
+the secret.
+
+## What to expect before using it
+
+This design reduces several risks, but it does not eliminate them:
+
+- **Two members are enough to agree:** any two authorized members can
+  deliberately recover the secret, and they can collude. It cannot distinguish
+  a legitimate pair from a coercive pair.
+- **Weak passphrases remain weak:** stolen artifacts permit offline guessing
+  attempts. The passphrase protection makes each guess expensive, but a
+  short or predictable passphrase can still be guessed.
+- **The recovery device must be trusted:** malware, a key logger, a screen
+  recorder, or an unsafe terminal could observe passphrases or the recovered
+  secret.
+- **Storage must be separated:** losing a passphrase or artifact does not
+  necessarily ruin the vault. Losing two artifacts, or losing two passphrases,
+  prevents recovery because no back door exists.
+- **Recovery creates plaintext:** the output is a normal secret file or data
+  stream. Protect that copy and delete temporary copies when no longer needed.
+- **The secret length is observable:** encrypted artifact size reveals the
+  approximate plaintext length. Names and timestamps are not stored.
+
+For the full threat model and residual risks, see
+[`docs/go-implementation-spec.md`](docs/go-implementation-spec.md), especially
+its security contract.
+
+## An initial credibility assessment
+
+The repository provides several reasons to take the design seriously, even
+though an independent human security review is still required before public or
+high-stakes use:
+
+- The format and security behavior have a normative written specification.
+- Cryptographic and file-format decisions are separated from the CLI and
+  filesystem code.
+- The implementation is small and uses standard Go AES-GCM support.
+- It uses an independent Python implementation to generate frozen reference
+  vectors and compare Shamir behavior.
+- Tests cover malformed artifacts, tampering, passphrase policy, all three
+  member pairs, and failed recovery paths.
+- The repository records expected tests, open risks, operational procedures,
+  design decisions, and release evidence rather than hiding limitations.
+
+Those are encouraging engineering signals. They are not a replacement for a
+cryptographic review of the actual code, a usability test with real family
+members, or an adversary test of the recovery device and custody procedures.
+
+The current **honest status** is:
+
+- v1 artifact format and cryptography are frozen.
+- public redistribution is gated and not approved;
+- private, source-built family use is the only current mode;
+- Linux evidence is stronger than macOS or Windows runtime evidence;
+- human usability, physical-device, memory-pressure, and scheduled-operational
+  drills remain incomplete.
+
+Read [`docs/release-gate/2026-12-24.md`](docs/release-gate/2026-12-24.md),
+[`docs/release-gate/2026-12-24-format-freeze.md`](docs/release-gate/2026-12-24-format-freeze.md),
+and [`docs/implementation-notes.md`](docs/implementation-notes.md) for the
+current evidence and open blockers.
+
+## Security and implementation vocabulary
+
+The names used below are part of the frozen v1 design:
+
+| Term | Plain meaning |
+| --- | --- |
+| Secret | The original value being protected |
+| DEK | A fresh random key that encrypts the secret |
+| Share | One of three pieces of the DEK |
+| Passphrase | A member's private phrase, entered through a hidden prompt |
+| Wrapping key | Temporary key derived from a passphrase for its share |
+| Ciphertext | Scrambled plaintext plus authentication information |
+| Artifact | A JSON file held by one family member |
+| Vault ID | Random identity used to keep one vault generation together |
+| Generation | A recovery snapshot; rotation increases this number |
+
+The canonical definitions are in [`GLOSSARY.md`](GLOSSARY.md).
+
+## Commands
+
+```text
+familyvault create   --secret <path|-> --out <path> --out <path> --out <path>
+familyvault unlock   --artifact <path> --artifact <path> [--allow-terminal-output]
+familyvault rotate   --artifact <path> --artifact <path> --out <path> --out <path> --out <path>
+familyvault selftest --artifact <path> --artifact <path> --artifact <path>
+familyvault version
+familyvault help [command]
+```
+
+`create` encrypts and separates the secret. `unlock` recovers it with two
+members. `rotate` creates a new protected generation of the same secret.
+`selftest` checks all three member pairs. No passphrase is accepted as a
+command-line option or environment variable.
+
+## Technical details for cryptographic review
+
+The next sections describe the audit-oriented implementation. The normative
+contract is [`docs/go-implementation-spec.md`](docs/go-implementation-spec.md).
+It is expected that a cryptographic reviewer will already understand:
+
+- AES-GCM and authentication tags;
+- passphrase-based key derivation;
+- Shamir's threshold secret sharing;
+- strict JSON and domain separation; and
+- threat-model boundaries, memory limits, and file publication.
+
+### Where the implementation lives
+
+The repository separates cryptographic rules from operating-system work:
+
+```text
+vault/
+  Artifact parsing and serialization
+  Encryption, key derivation, and share handling
+  Passphrase policy
+  Create, unlock, rotate, and selftest operations
+
+cmd/familyvault/
+  Command-line arguments
+  Hidden passphrase prompts
+  Terminal and standard-input/output handling
+
+internal/storage/
+  Reading and writing bounded files
+  Existing-path checks and output publication
+
+internal/termui/
+  Operating-system hidden terminal prompts
+
+tools/reference_v1.py
+  Independent frozen-vector and interoperability reference
+```
+
+The core package has no file or terminal operations. Its responsibility is to
+parse artifacts, apply the cryptographic rules, and create or recover the
+secret. The CLI is responsible for interacting with the user and filesystem.
+This boundary makes it easier to test the core independently of terminal and
+operating-system details.
 
 ### Artifact format v1
 
