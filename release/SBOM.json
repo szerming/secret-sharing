@@ -1,0 +1,343 @@
+{
+  "schema": "familyvault-sbom/v1",
+  "product": "familyvault",
+  "format": "family-vault-member/v1",
+  "generated_at": "2026-12-24",
+  "source_url": "https://github.com/szerming/secret-sharing",
+  "project_licence": {
+    "spdx": "BSD-3-Clause",
+    "file": "LICENSE",
+    "sha256": "4fee3a36e6db8ce5c2da768ea9744cb18a36eaf06297ed78951a0e522b14032d",
+    "copyright": "Copyright (c) 2026 Family Recovery Vault contributors",
+    "decision": "Q-002 resolved; see docs/licensing.md and AD-009"
+  },
+  "toolchain": {
+    "go_version": "go1.27.5",
+    "go_mod_directive": "go 1.27.5",
+    "cgo_enabled": "0",
+    "license_spdx": "BSD-3-Clause",
+    "license_copyright": "Copyright 2009 The Go Authors.",
+    "license_sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+    "license_source_url": "https://raw.githubusercontent.com/golang/go/go1.27.5/LICENSE",
+    "evidence_ids": [
+      "EVD-22",
+      "EVD-31"
+    ],
+    "archive_sha256": {
+      "go1.27.5.src.tar.gz": "72b8bac669666b1a72706f0703babf8936f316183afd4cdc479adb2a59b34779",
+      "go1.27.5.linux-amd64.tar.gz": "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91",
+      "go1.27.5.darwin-arm64.tar.gz": "fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0",
+      "go1.27.5.windows-amd64.zip": "d32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847"
+    }
+  },
+  "module": {
+    "path": "familyvault",
+    "go": "1.27.5",
+    "go_mod_sha256": "c267c1df81a77c48ee378a94caf66b1a1161363ea252ddb4e5a539158a177248",
+    "go_sum_sha256": "1f7363b943a76d8cbcea767acf6a0d00e471d6f49782e09251c948967cd617cf",
+    "replace_directives": [],
+    "retract_directives": [],
+    "exclude_directives": [],
+    "go_work_present": false
+  },
+  "go_mod_requires": [
+    {
+      "path": "golang.org/x/crypto",
+      "version": "v0.62.0",
+      "direct": true
+    },
+    {
+      "path": "golang.org/x/text",
+      "version": "v0.45.0",
+      "direct": true
+    },
+    {
+      "path": "golang.org/x/term",
+      "version": "v0.49.0",
+      "direct": true
+    },
+    {
+      "path": "golang.org/x/sys",
+      "version": "v0.51.0",
+      "direct": false,
+      "note": "indirect"
+    }
+  ],
+  "modules": [
+    {
+      "path": "golang.org/x/crypto",
+      "version": "v0.62.0",
+      "role": "direct",
+      "in_go_mod": true,
+      "in_go_sum": true,
+      "in_build_list": true,
+      "in_release_binaries": true,
+      "imported_packages": [
+        "golang.org/x/crypto/scrypt",
+        "golang.org/x/crypto/pbkdf2"
+      ],
+      "sum": "h1:fnfBGeDTM7ALeYoo88VbAksoKfWscObCOiUvImAbwZo=",
+      "go_mod_sum": "h1:qywgRrkk8CUzHAezvsBJWGQjrBXHTAgebh8POubonFg=",
+      "license_spdx": "BSD-3-Clause",
+      "license_copyright": "Copyright 2009 The Go Authors.",
+      "license_sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "license_source_url": "https://raw.githubusercontent.com/golang/crypto/v0.62.0/LICENSE",
+      "evidence_ids": [
+        "EVD-19",
+        "EVD-24",
+        "EVD-27"
+      ],
+      "note": "Selected package scrypt; its intra-module pbkdf2 dependency is in the same module.",
+      "in_go_list_m_all": true,
+      "tagx_ignored": false
+    },
+    {
+      "path": "golang.org/x/text",
+      "version": "v0.45.0",
+      "role": "direct",
+      "in_go_mod": true,
+      "in_go_sum": true,
+      "in_build_list": true,
+      "in_release_binaries": true,
+      "imported_packages": [
+        "golang.org/x/text/unicode/norm",
+        "golang.org/x/text/transform"
+      ],
+      "sum": "h1:cld7bVBlRl50y3P0xk8sJHwwJGrV9w1Nl2dBJV9SHvs=",
+      "go_mod_sum": "h1:HyjXI45nxFL2/k49Jgo8aVuS9htpab6JRFtRaNntmaU=",
+      "license_spdx": "BSD-3-Clause",
+      "license_copyright": "Copyright 2009 The Go Authors.",
+      "license_sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "license_source_url": "https://raw.githubusercontent.com/golang/text/v0.45.0/LICENSE",
+      "evidence_ids": [
+        "EVD-20",
+        "EVD-26",
+        "EVD-28"
+      ],
+      "note": "Selected package unicode/norm; transform is an intra-module dependency. Upstream go.mod tag-ignored tooling requires are graph-only, not build-list.",
+      "in_go_list_m_all": true,
+      "tagx_ignored": false
+    },
+    {
+      "path": "golang.org/x/term",
+      "version": "v0.49.0",
+      "role": "direct",
+      "in_go_mod": true,
+      "in_go_sum": true,
+      "in_build_list": true,
+      "in_release_binaries": true,
+      "imported_packages": [
+        "golang.org/x/term"
+      ],
+      "sum": "h1:oW3KVlANijdXEC55bgoaNdUeP5RwPj3Wlfc+I41q3+U=",
+      "go_mod_sum": "h1:98Ti7e/jKtf56IfbLHjzwo63eyvRZGwnEtVJcqzstEM=",
+      "license_spdx": "BSD-3-Clause",
+      "license_copyright": "Copyright 2009 The Go Authors.",
+      "license_sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "license_source_url": "https://raw.githubusercontent.com/golang/term/v0.49.0/LICENSE",
+      "evidence_ids": [
+        "EVD-21",
+        "EVD-25",
+        "EVD-29"
+      ],
+      "note": "Terminal state/detection support for hidden controlling-terminal prompts.",
+      "in_go_list_m_all": true,
+      "tagx_ignored": false
+    },
+    {
+      "path": "golang.org/x/sys",
+      "version": "v0.51.0",
+      "role": "transitive",
+      "in_go_mod": true,
+      "in_go_sum": true,
+      "in_build_list": true,
+      "in_release_binaries": true,
+      "imported_packages": [
+        "golang.org/x/sys/unix"
+      ],
+      "sum": "h1:GiQbI5SIsPK6ijvHbEJTccHfVpu1NeUOzk2I0ojkU/s=",
+      "go_mod_sum": "h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=",
+      "license_spdx": "BSD-3-Clause",
+      "license_copyright": "Copyright 2009 The Go Authors.",
+      "license_sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "license_source_url": "https://raw.githubusercontent.com/golang/sys/v0.51.0/LICENSE",
+      "evidence_ids": [
+        "EVD-23",
+        "EVD-25",
+        "EVD-30"
+      ],
+      "note": "Indirect module pinned by x/term (and x/crypto go.mod); unix package is imported on Unix targets.",
+      "in_go_list_m_all": true,
+      "tagx_ignored": false
+    },
+    {
+      "path": "golang.org/x/net",
+      "version": "v0.65.0",
+      "role": "graph-declared-tagx-ignored",
+      "in_go_mod": false,
+      "in_go_sum": false,
+      "in_build_list": false,
+      "in_release_binaries": false,
+      "imported_packages": [],
+      "sum": "h1:NiZK95UyWpPSIeZVsl5H2z+a8qIkbdgqW0FklA2Bpmw=",
+      "go_mod_sum": "h1:ZX1VKpGHFtZWlJzoohc4zR6CQMLvEsAdDFWxAOLWRwQ=",
+      "sum_source": "go mod download -json golang.org/x/net@v0.65.0 (sumdb verified); not in go.sum",
+      "license_spdx": "BSD-3-Clause",
+      "license_copyright": "Copyright 2009 The Go Authors.",
+      "license_sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "license_source_url": "https://raw.githubusercontent.com/golang/net/v0.65.0/LICENSE",
+      "evidence_ids": [
+        "EVD-24",
+        "EVD-32"
+      ],
+      "note": "Declared in x/crypto go.mod with tagx:ignore; go mod why -m: main module does not need it; not imported or linked.",
+      "in_go_list_m_all": true,
+      "tagx_ignored": true,
+      "go_mod_why": "main module does not need this module; not imported or linked"
+    },
+    {
+      "path": "golang.org/x/tools",
+      "version": "v0.53.0",
+      "role": "graph-declared-tagx-ignored",
+      "in_go_mod": false,
+      "in_go_sum": false,
+      "in_build_list": false,
+      "in_release_binaries": false,
+      "imported_packages": [],
+      "sum": "h1:T3bIVp3zjHG9/aEiFk6BXxFh5/Vcbk7JA5hRq1cG8IU=",
+      "go_mod_sum": "h1:vg+Vrb7y5mTTtxZLTdbTK8G745wcaLcsCtgCWgQONCI=",
+      "sum_source": "go mod download -json golang.org/x/tools@v0.53.0 (sumdb verified); not in go.sum",
+      "license_spdx": "BSD-3-Clause",
+      "license_copyright": "Copyright 2009 The Go Authors.",
+      "license_sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "license_source_url": "https://raw.githubusercontent.com/golang/tools/v0.53.0/LICENSE",
+      "evidence_ids": [
+        "EVD-26",
+        "EVD-33"
+      ],
+      "note": "Declared in x/text go.mod with tagx:ignore; go mod why -m: main module does not need it; not imported or linked.",
+      "in_go_list_m_all": true,
+      "tagx_ignored": true,
+      "go_mod_why": "main module does not need this module; not imported or linked"
+    },
+    {
+      "path": "golang.org/x/mod",
+      "version": "v0.43.0",
+      "role": "graph-declared-tagx-ignored",
+      "in_go_mod": false,
+      "in_go_sum": false,
+      "in_build_list": false,
+      "in_release_binaries": false,
+      "imported_packages": [],
+      "sum": "h1:MFuq5J6s35W9D3IjkwyWc9vHh0nENOrt5K8Iof4ofmg=",
+      "go_mod_sum": "h1:4ec1JnuyBz5+FIVhg86UsA39YG8BpnrZdJYSNHmGzHY=",
+      "sum_source": "go mod download -json golang.org/x/mod@v0.43.0 (sumdb verified); not in go.sum",
+      "license_spdx": "BSD-3-Clause",
+      "license_copyright": "Copyright 2009 The Go Authors.",
+      "license_sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "license_source_url": "https://raw.githubusercontent.com/golang/mod/v0.43.0/LICENSE",
+      "evidence_ids": [
+        "EVD-26",
+        "EVD-34"
+      ],
+      "note": "Declared indirect in x/text go.mod with tagx:ignore; go mod why -m: main module does not need it; not imported or linked.",
+      "in_go_list_m_all": true,
+      "tagx_ignored": true,
+      "go_mod_why": "main module does not need this module; not imported or linked"
+    },
+    {
+      "path": "golang.org/x/sync",
+      "version": "v0.25.0",
+      "role": "graph-declared-tagx-ignored",
+      "in_go_mod": false,
+      "in_go_sum": false,
+      "in_build_list": false,
+      "in_release_binaries": false,
+      "imported_packages": [],
+      "sum": "h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=",
+      "go_mod_sum": "h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=",
+      "sum_source": "go mod download -json golang.org/x/sync@v0.25.0 (sumdb verified); not in go.sum",
+      "license_spdx": "BSD-3-Clause",
+      "license_copyright": "Copyright 2009 The Go Authors.",
+      "license_sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "license_source_url": "https://raw.githubusercontent.com/golang/sync/v0.25.0/LICENSE",
+      "evidence_ids": [
+        "EVD-26",
+        "EVD-35"
+      ],
+      "note": "Declared indirect in x/text go.mod with tagx:ignore; go mod why -m: main module does not need it; not imported or linked.",
+      "in_go_list_m_all": true,
+      "tagx_ignored": true,
+      "go_mod_why": "main module does not need this module; not imported or linked"
+    }
+  ],
+  "go_list_m_all": [
+    "familyvault",
+    "golang.org/x/crypto v0.62.0",
+    "golang.org/x/mod v0.43.0",
+    "golang.org/x/net v0.65.0",
+    "golang.org/x/sync v0.25.0",
+    "golang.org/x/sys v0.51.0",
+    "golang.org/x/term v0.49.0",
+    "golang.org/x/text v0.45.0",
+    "golang.org/x/tools v0.53.0"
+  ],
+  "module_graph": [
+    "familyvault go@1.27.5",
+    "familyvault golang.org/x/crypto@v0.62.0",
+    "familyvault golang.org/x/sys@v0.51.0",
+    "familyvault golang.org/x/term@v0.49.0",
+    "familyvault golang.org/x/text@v0.45.0",
+    "go@1.27.5 toolchain@go1.27.5",
+    "golang.org/x/crypto@v0.62.0 golang.org/x/net@v0.65.0",
+    "golang.org/x/crypto@v0.62.0 golang.org/x/sys@v0.51.0",
+    "golang.org/x/crypto@v0.62.0 golang.org/x/term@v0.49.0",
+    "golang.org/x/crypto@v0.62.0 golang.org/x/text@v0.45.0",
+    "golang.org/x/crypto@v0.62.0 go@1.26.0",
+    "golang.org/x/sys@v0.51.0 go@1.26.0",
+    "golang.org/x/term@v0.49.0 golang.org/x/sys@v0.51.0",
+    "golang.org/x/term@v0.49.0 go@1.26.0",
+    "golang.org/x/text@v0.45.0 golang.org/x/tools@v0.53.0",
+    "golang.org/x/text@v0.45.0 golang.org/x/mod@v0.43.0",
+    "golang.org/x/text@v0.45.0 golang.org/x/sync@v0.25.0",
+    "golang.org/x/text@v0.45.0 go@1.26.0"
+  ],
+  "imported_third_party_packages": [
+    "golang.org/x/crypto/pbkdf2",
+    "golang.org/x/crypto/scrypt",
+    "golang.org/x/sys/unix",
+    "golang.org/x/term",
+    "golang.org/x/text/transform",
+    "golang.org/x/text/unicode/norm"
+  ],
+  "runtime_network": {
+    "imports_net": false,
+    "note": "Static import audit and `go list -deps ./...` show no net/net-* package; no runtime network access is used or required."
+  },
+  "vulnerability_scan": {
+    "tool": "govulncheck@v1.11.0",
+    "go_version": "go1.27.5",
+    "db": "https://vuln.go.dev",
+    "db_updated": "2026-12-16 21:59:06 +0000 UTC",
+    "command": "govulncheck ./...",
+    "result": "No vulnerabilities found.",
+    "exit_code": 0,
+    "run_at": "2026-12-24",
+    "note": "Tool installed under /tmp/opencode/gobin, not added to go.mod/go.sum. Recheck monthly and before release."
+  },
+  "licence_inventory_summary": {
+    "allowed_third_party_licences": [
+      "BSD-3-Clause"
+    ],
+    "disallowed_licences": [
+      "GPL/AGPL",
+      "BUSL",
+      "field-of-use-restricted",
+      "unknown/unverified"
+    ],
+    "third_party_components": 9,
+    "all_third_party_licence_sha256": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+    "vendored_third_party_files": 0,
+    "notices_file": "THIRD_PARTY_NOTICES.md"
+  }
+}

@@ -14,10 +14,8 @@ assumption without an owner and a resolution method is a guess wearing a suit.
 | ASM-05 | assumption | A 14-Unicode-code-point minimum passphrase length is an accepted product policy baseline taken from questionnaire Q10, not an empirically derived entropy threshold. | medium | medium | Project owner and security reviewer sign off at spec review; record as policy in README/spec and revisit if guidance or drills show inadequacy. | none | Project owner | Security reviewer or project owner rejects 14 code points or adopts a sourced higher policy | 2027-01-15 |
 | ASM-06 | assumption | AI coding proficiency for the selected Go/x-crypto/JSON v2/terminal/publisher APIs is unmeasured; expected to be adequate because APIs are idiomatic and small. | low | low | First implementation sprint trial; record friction/issues; no decision relies on an AI benchmark. | implementation sprint | Maintainer | Repeated unsafe misuse or rework >2 days on a selected API | 2027-02-15 |
 | Q-001 | question | Are 1 MiB max secret and 512-byte max raw/NFC passphrase acceptable limits for v1? | — | low | Project owner sign-off on implementation spec. | none | Project owner | Rejection of either limit | 2027-01-15 |
-| Q-002 | question | Which license will the project's own code use (third-party x/* are BSD-3-Clause; in-tree Shamir has no third-party licence)? | — | medium | Project owner selects a distribution license and adds LICENSE/notice before public distribution; does not affect private local use. | none | Project owner | Distribution blocked by missing project license | 2027-01-15 |
-| Q-003 | question | Has the intended public redistribution mode (source and/or binary) been checked against BSD-3-Clause notice/source obligations and project licence? | — | medium | Project owner records distribution model, notices/source archive and legal/compliance check before any public release; private family use does not require it. | none | Project owner | Public distribution blocked until recorded | 2027-01-15 |
+| Q-003 | question | Has the intended public redistribution mode (source and/or binary) been checked against BSD-3-Clause notice/source obligations and project licence? | — | medium | Preconditions and automated gate recorded in `docs/licensing.md` (`LICENSE`, `THIRD_PARTY_NOTICES.md`, source archive, release checks). Project owner must record the specific public distribution mode and legal/compliance sign-off before any public release; no public distribution is claimed; private family use does not require it. | ticket #7 gate | Project owner | Public distribution blocked until specific mode/sign-off recorded | 2027-01-15 |
 | Q-004 | question | Will the in-tree Shamir implementation and review be documented as spec-derived (not copied from Vault/MPL/BUSL source) with an access/provenance record before release? | — | high | Implement from spec §4.4/KATs; reviewer records provenance/access review and confirms no vendored source lines; include in archival bundle. | Shamir implementation gate | Maintainer | Any copied/licence-contaminated code or missing provenance record | 2027-01-15 |
-| ASM-07 | assumption | `go.sum`, SBOM and actual module graph generated at implementation kickoff will match the pinned go.mod metadata in EVD-24–EVD-26 (x/crypto v0.62.0, x/text v0.45.0, x/term v0.49.0, x/sys v0.51.0; selected packages import no tooling modules). | medium | medium | Run `go mod tidy`, `go mod graph`, `go mod verify`, `go version -m`, license inventory; record in repo before implementation release; include in archival bundle. | implementation kickoff | Maintainer | Any unapproved/unlisted module, licence, or missing checksum | 2027-01-15 |
 | ASM-08 | assumption | x/crypto, x/text, x/term remain maintained alongside supported Go releases; package docs give no independent EOL calendar. | medium | medium | Monthly Go release/security advisory and module changelog check; upgrade/rebuild plan; evidence review at REV-2/REV-3. | monthly ops | Maintainer | Upstream abandonment, no security patch, or incompatibility with pinned Go | 2027-02-15 |
 | RSK-01 | risk | Weak or human-chosen passphrases remain guessable offline once two artifacts are stolen. | — | high | Enforce 14 code points, distinctness, scrypt 128 MiB, guidance; residual accepted and stated in FMEA. Observable leading indicators (no passphrase content recorded): semiannual drill first-attempt unlock failure/retry count and facilitator interventions; password-manager guidance acknowledgment (yes/no); threshold >1 failed attempt or any intervention triggers re-brief. Owner Project owner, review semiannual (03-stack §5.3). | none | Security reviewer | Any passphrase shorter than policy or repeated across members | 2027-02-15 |
 | RSK-02 | risk | 128 MiB scrypt working set may be slow or fail on very old family devices. | — | medium | Measure on oldest target; fixed suite cannot weaken per artifact; if unacceptable, create new vault format version with tuned OWASP-equivalent profile. | benchmark ticket | Maintainer | >30 s create or OOM on target device | 2027-02-15 |
@@ -42,6 +40,7 @@ that would reopen it.
 | REV-6 | AD-006 | Passphrase policy/guidance changes (minimum 14 policy, 512-byte caps, NFC table/control-character rule, terminal behavior, or drill failure) | Project owner | 2027-06-30 |
 | REV-7 | AD-007 | Target filesystem lacks atomic no-clobber hardlink publish, or platform terminal/file-permission behavior changes | Maintainer | 2027-06-30 |
 | REV-8 | AD-008 | CLI interface changes, or a strict no-replace native primitive replaces hardlink publication | Maintainer | 2027-06-30 |
+| REV-9 | AD-009 | Project licence changes, a dependency licence changes/becomes unverified, or a public release cannot satisfy BSD-3 notice/source obligations | Project owner | 2027-06-30 |
 
 ## Rules
 
@@ -55,6 +54,13 @@ that would reopen it.
   "revisit the architecture".
 - Retire items; do not delete them. Move a retired assumption to the bottom with
   its evidence and date.
+
+## Retired items (do not delete; evidence and date retained)
+
+| ID | Original statement | Resolution | Evidence | Retired |
+| --- | --- | --- | --- | --- |
+| Q-002 | Which license will the project's own code use? | Resolved: project licence is BSD-3-Clause, copyright line `Copyright (c) 2026 Family Recovery Vault contributors`, owner Project owner, with third-party BSD-3 notices and public-distribution gate recorded. | `LICENSE`, `THIRD_PARTY_NOTICES.md`, `docs/licensing.md`, `AD-009-project-licence.md`, `release/SBOM.json`; `EVD-19`–`EVD-23`, `EVD-32`–`EVD-35`. | 2026-12-24 |
+| ASM-07 | `go.sum`, SBOM and actual module graph would match pinned go.mod metadata (x/crypto v0.62.0, x/text v0.45.0, x/term v0.49.0, x/sys v0.51.0; selected packages import no tooling modules). | Verified: `go mod verify` all modules verified, `go mod tidy -diff` empty, `go list -m all`/`go mod graph`/`go.sum`/`go version -m` captured; only 4 build-list modules match EVD-27..30; graph-only `x/net`, `x/tools`, `x/mod`, `x/sync` are declared tagx-ignore, not imported/needed, sums match EVD-32..35; `govulncheck@v1.11.0` found no vulnerabilities. | `release/SBOM.json`, `release/module-graph.txt`, `release/build-info.json`, `docs/release-provenance.md`, `docs/implementation-notes.md` ticket #7. | 2026-12-24 |
 
 ## Ticket #5 benchmark evidence update (2026-12-24)
 
@@ -72,3 +78,21 @@ that would reopen it.
   with wide margin; physical older-CPU latency risk remains open and any
   TGT-06 kill-criterion breach reopens `REV-2`/AD-003. No KDF parameters were
   lowered.
+
+## Ticket #7 supply-chain and licence evidence update (2026-12-24)
+
+- Q-002 is resolved (retired above): BSD-3-Clause project license, `LICENSE`,
+  `THIRD_PARTY_NOTICES.md`, `docs/licensing.md`, AD-009, and automated
+  `internal/releasecheck` / `scripts/verify-supply-chain.sh` /
+  `scripts/build-release.sh` gates are in place. Q-003 remains an explicit
+  public-release gate; no public distribution is claimed.
+- ASM-07 is verified and retired (above). `govulncheck@v1.11.0` (Go 1.27.5,
+  DB updated 2026-12-16 21:59:06 UTC) returned `No vulnerabilities found.`
+  (exit 0) on 2026-12-24. This is a point-in-time result; monthly advisory
+  checks remain required.
+- `ASM-09` TCO estimates remain planning ranges; ticket #7 recorded them and
+  successor source/version retention instructions in `docs/tco-retention.md`
+  without claiming measured operational drill/reimplementation hours.
+- Operational drills (backup/restore, timed recovery, partial/fork, OOM-kill)
+  and macOS/Windows runtime/CI runs remain unrun and tracked in
+  `docs/operations.md` and `docs/cross-platform.md`.

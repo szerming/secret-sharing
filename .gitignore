@@ -1,2 +1,5 @@
 *.pyc
 
+
+# Local release binaries (checksums are committed in release/)
+/dist/

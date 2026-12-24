@@ -924,3 +924,198 @@ Exact local interop evidence (from `scripts/interop.sh`):
   are faked as local evidence.
 - Performance/benchmark harness remains Linux PTY runtime only; ticket #6 only
   cross-compiled `cmd/familyvault-bench` for all targets.
+
+---
+
+# Release Packaging, Supply Chain, Operator SOP, and Archival Exit Bundle — Ticket #7
+
+**Date:** 2026-12-24. **Host:** Linux `amd64`, Go `1.27.5`, `CGO_ENABLED=0`.
+This section records only commands actually run and files actually verified on
+this host. It does not claim CI execution, macOS/Windows runtime execution,
+operational drills, or public distribution.
+
+## Scope implemented
+
+- **Supply-chain provenance:** verified `go.mod`/`go.sum`/`go mod verify`,
+  `go mod tidy -diff`, `go list -m all`, `go mod graph`, `go mod why -m`,
+  `go list -deps ./...`, `go version -m`, and `go.sum` against `EVD-24`–`EVD-30`;
+  verified declared graph-only `tagx:ignore` modules `x/net v0.65.0`,
+  `x/tools v0.53.0`, `x/mod v0.43.0`, `x/sync v0.25.0` are not in `go.sum`,
+  are not needed (`go mod why -m`), and are not imported/linked, while their
+  checksums/licences match `EVD-32`–`EVD-35`. Verified all four official Go
+  1.27.5 archive SHA-256 values against `EVD-31` by actual downloads. Ran
+  `govulncheck ./...` (`govulncheck@v1.11.0`, Go 1.27.5, DB updated
+  2026-12-16 21:59:06 UTC): `No vulnerabilities found.` exit 0. Confirmed
+  `go.mod` has no `replace`/`retract`/`exclude`, no `go.work`, and `go list
+  -deps ./...` contains no `net/*` package.
+- **Artifacts:** `release/SBOM.json` (machine-readable module/toolchain/licence
+  inventory), `release/module-graph.txt` (verbatim command outputs),
+  `docs/release-provenance.md` (evidence record), `THIRD_PARTY_NOTICES.md`.
+- **Licensing (Q-002 resolved):** added project `LICENSE` (BSD-3-Clause,
+  `Copyright (c) 2026 Family Recovery Vault contributors`),
+  `THIRD_PARTY_NOTICES.md` with actual upstream BSD-3-Clause notice text
+  (`Copyright 2009 The Go Authors.`, upstream LICENSE SHA-256
+  `911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad`) for Go
+  1.27.5 and all 8 pinned/declared `x/*` modules, `docs/licensing.md` recording
+  Q-002/Q-003 preconditions and public-distribution hard gate, and
+  `AD-009-project-licence.md`. Updated uncertainty register (Q-002 retired,
+  `ASM-07` retired/verified, Q-003 gate recorded, REV-9 added) and evidence
+  register (`EVD-36`–`EVD-38`).
+- **Release build/checksums:** added `scripts/build-release.sh`
+  (`CGO_ENABLED=0`, Go 1.27.5, `-trimpath -buildvcs=false`, targets
+  linux/amd64, darwin/arm64, windows/amd64; verifies licence/SBOM gate,
+  `go mod verify`, `release/SHA256SUMS`, and `--reproduce` byte comparison;
+  `--write-manifest` regenerates `release/build-info.json` and
+  `release/SHA256SUMS`). Added `scripts/verify-supply-chain.sh` (toolchain pin,
+  no replace/go.work, `go mod verify`, `go mod tidy -diff`, releasecheck,
+  `go vet`, no-net check, optional EVD-31 archive hash check, mandatory
+  `govulncheck`). Added `docs/release.md`; binaries are built to gitignored
+  `dist/` and not committed; checksums are committed.
+- **Operator SOP:** rewrote `docs/operations.md` as the full SOP covering
+  separate artifact/custody and ≥2 separated backups per member, passphrase
+  management, recovery ceremony, create/distribution, selftest and
+  partial-publication/fork cleanup, rotation runbook and explicit
+  rotation-is-not-revocation guidance, member-role reassignment, backup/restore
+  runbook (RTO ≤30 min/RPO latest verified copy, semiannual), platform/ACL/
+  hardlink/filesystem notes, loss limits, owner/cadence/leading-indicator
+  matrix, archival bundle maintenance, TCO summary, and preserved accepted
+  residual anchors `fm-01`–`fm-36`. Drills/benchmarks/manual verification are
+  marked explicitly run vs not run; operational drills are NOT claimed run.
+- **Frozen archival exit bundle:** added `scripts/build-archival-bundle.sh`
+  (deterministic GNU tar/gzip with sorted names, fixed mtime/uid/gid, gzip -n;
+  includes normative spec, GLOSSARY, vectors, reference tool, frozen/interop
+  fixtures, pinned source snapshot + tests, SBOM/module graph/build info/
+  checksums, build instructions, LICENSE/notices, SOP, FMEA matrix,
+  cross-platform docs, TCO/retention docs, manifests) and
+  `scripts/verify-archival-bundle.sh` (`--strict`: outer SHA-256, internal
+  `SHA256SUMS` + no unlisted files, required members, excluded paths,
+  manifest/SBOM/build-info JSON, Python reference selftest, frozen small +
+  1 MiB interop vector unlock with Python `cryptography`, and Go 1.27.5 source
+  rebuild hash match against `release/build-info.json`; missing optional
+  tools print explicit `SKIP`). Bundle archive + `.sha256` committed.
+- **TCO/unit economics and retention:** added `docs/tco-retention.md` with
+  planning-estimate ranges (130–424 person-hours over 3 years; USD 0–150 media;
+  USD 0 licences; USD 3,250–42,400 opportunity-cost equivalent at assumed USD
+  25–100/h; 8–40 person-hours archival/independent-reader estimate, clearly
+  labelled estimate not measured) and successor source/version/toolchain-
+  retention instructions (Go 1.27.5 archives + hashes, pinned module zips/
+  sums, archival bundle copies/cadence/REV triggers).
+- **Automated checks:** added `internal/releasecheck` tests
+  (`TestLicenseAndNotices`, `TestSBOMConsistency`,
+  `TestReleaseManifestAndChecksums`, `TestScriptsAndNoReplace`,
+  `TestOperationsAndTCODocs`, `TestArchivalBundle`) enforcing licence/notice
+  content, SBOM vs go.mod/go.sum/live module graph/imports, release manifest
+  checksums/build-info, executable scripts and no replace, SOP anchors/TCO
+  content, and archival bundle required members/checksums/manifests/fixtures/
+  exclusions.
+- **Docs:** updated `docs/fmea-verification-matrix.md` (header evidence,
+  FM-24 controlled locally with CI vuln gate pending, FM-02/15/17/20 SOP links,
+  unrun-drill status), `docs/operations.md`,
+  `docs/architecture/family-recovery-vault/registers/uncertainty.md` and
+  `evidence.jsonl`, `.gitignore` (`/dist/`), this section.
+
+## Exact commands and results
+
+```sh
+export PATH=/usr/local/go/bin:$PATH
+cd /home/smlee/projects/agentic/secret-sharing
+
+go version
+# go version go1.27.5 linux/amd64
+
+go mod verify
+# all modules verified
+
+go mod tidy -diff
+# (empty, exit 0)
+
+go list -m all
+# familyvault; golang.org/x/{crypto,mod,net,sync,sys,term,text,tools} pinned versions
+# captured verbatim in release/module-graph.txt and release/SBOM.json
+
+GOBIN=/tmp/opencode/gobin go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+/tmp/opencode/gobin/govulncheck -version
+# Go: go1.27.5
+# Scanner: govulncheck@v1.11.0
+# DB: https://vuln.go.dev
+# DB updated: 2026-12-16 21:59:06 +0000 UTC
+/tmp/opencode/gobin/govulncheck ./...
+# No vulnerabilities found.  (exit 0)
+
+scripts/build-release.sh --reproduce --write-manifest
+# linux/amd64  741de4d637614dd7ad378a128941bcd6bf03612618379783bd13d7424f4360e6 3734134 bytes
+# darwin/arm64 b8eecfbd819110eeaaece3df6d6814149e2b59f76b400cd281fede0aa846152e 3500130 bytes
+# windows/amd64 e78d16be721e9332c61f72978f7c4d90a5346fb9707b1ca22e7077421c202c41 4062208 bytes
+# REPRODUCIBLE all three targets on second build
+# RELEASE_BUILD_OK
+
+scripts/build-archival-bundle.sh
+# bundle size 3,465,191 bytes; sha256
+# 5396501fe9be0dd0f6f4db92b9f2761063de879acfb41c76701ee579f5466f2c
+# outer SHA-256 OK; internal SHA256SUMS all files OK; required members: 51;
+# no excluded paths; manifests OK; reference_v1 selftest OK;
+# frozen small vectors 3/3 pairs exact secret;
+# frozen 1 MiB interop fixture manifest hashes + 3/3 pairs exact 1 MiB secret;
+# rebuilt linux/amd64 binary matches release/build-info.json
+# 741de4d6...; ARCHIVAL_BUNDLE_VERIFY_OK / ARCHIVAL_BUNDLE_OK
+
+scripts/verify-archival-bundle.sh --strict
+# ARCHIVAL_BUNDLE_VERIFY_OK
+
+# second independent bundle build to /tmp/opencode/bundle-repro-final2.tar.gz:
+# identical sha256 5396501fe9be0dd0f6f4db92b9f2761063de879acfb41c76701ee579f5466f2c
+# (deterministic archive verified)
+
+PATH="/tmp/opencode/gobin:$PATH" GO_ARCHIVE_DIR=/tmp/opencode scripts/verify-supply-chain.sh
+# all modules verified; tidy no diff; releasecheck ok; vet clean;
+# no net/* deps; EVD-31 archive hashes OK (src/linux-amd64/darwin-arm64/windows-amd64 zip);
+# govulncheck@v1.11.0: No vulnerabilities found.; SUPPLY_CHAIN_OK
+
+go vet ./...
+# clean (no output)
+
+CGO_ENABLED=0 go test ./... -count=1 -timeout 480s
+# ok familyvault/cmd/familyvault 43.774s
+# ?  familyvault/cmd/familyvault-bench [no test files]
+# ?  familyvault/cmd/familyvault-interop [no test files]
+# ok familyvault/internal/interop 6.841s
+# ok familyvault/internal/releasecheck 0.108s
+# ok familyvault/internal/storage 0.610s
+# ok familyvault/internal/termui 0.008s
+# ok familyvault/vault 15.901s
+```
+
+Go 1.27.5 archive downloads (verified against `EVD-31`):
+
+- `go1.27.5.src.tar.gz` = `72b8bac669666b1a72706f0703babf8936f316183afd4cdc479adb2a59b34779`
+- `go1.27.5.linux-amd64.tar.gz` = `174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91`
+- `go1.27.5.darwin-arm64.tar.gz` = `fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0`
+- `go1.27.5.windows-amd64.zip` = `d32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847`
+
+Recorded release checksums (`release/SHA256SUMS` + `release/build-info.json`;
+binaries not committed):
+
+- `LICENSE` = `4fee3a36e6db8ce5c2da768ea9744cb18a36eaf06297ed78951a0e522b14032d`
+- `THIRD_PARTY_NOTICES.md` = `6581abc0b9c3d3b3e1b035518f8940ad446c283fee876819db8806eab4ee58bb`
+- `release/SBOM.json` = `db84f28bbcc0f0bf2f7ec25506fbc211903b294477344dc11492ed556467a191`
+- `release/build-info.json` = `d0fd6ea7ccedc8aa3d7778a57b5ce56ba59d937d73481fbdab0184bba7a2a9b4`
+- `release/module-graph.txt` = `1f2acc6fe14c88c9415bf0a12273b4502135b6339ad393f83bb810cbcbe762cd`
+- `release/familyvault-v1-archival-exit-bundle.tar.gz` = `5396501fe9be0dd0f6f4db92b9f2761063de879acfb41c76701ee579f5466f2c`
+
+## Not run / limitations (honest status)
+
+- No backup/restore drill, timed two-member recovery drill, synthetic
+  partial-set/fork drill, actual OS OOM-kill drill, or custody/handover annual
+  review was run; `docs/operations.md` marks them not yet run.
+- No CI workflow run is claimed; govulncheck CI gate remains #8/#9.
+  govulncheck result is point-in-time (DB 2026-12-16) and must be rechecked
+  monthly/before release.
+- No macOS/Windows runtime PTY/console test or six cross-OS artifact pair was
+  executed here (CI/manual-gated; `docs/cross-platform.md`).
+- No public distribution was made; Q-003 remains open until the Project owner
+  records the distribution mode and BSD-3 notice/source compliance sign-off.
+- No full independent reimplementation was measured; the Python reference
+  reader is exercised on frozen vectors, and the 8–40 person-hour exit estimate
+  and 130–424 person-hour TCO are planning ranges, not measured invoices.
+- Physical oldest-member device benchmark remains an empirical residual
+  (`ASM-02`/`RSK-02`); no new KDF/format changes were made.
