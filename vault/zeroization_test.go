@@ -294,6 +294,113 @@ func TestRotateZeroizesOwnedBuffers(t *testing.T) {
 	}
 }
 
+func TestHookReturnedBuffersZeroedOnError(t *testing.T) {
+	secret := []byte("hook-zeroization secret")
+	passes := [3][]byte{
+		[]byte("hook passphrase alpha one"),
+		[]byte("hook passphrase bravo two"),
+		[]byte("hook passphrase charlie three"),
+	}
+	newPasses := [3][]byte{
+		[]byte("hook new phrase alpha one"),
+		[]byte("hook new phrase bravo two"),
+		[]byte("hook new phrase charlie three"),
+	}
+	partial := func() []byte {
+		b := bytes.Repeat([]byte{0xAA}, 64)
+		return b
+	}
+
+	// create: payload seal hook returns a non-nil buffer alongside an error.
+	var payloadSealBuf []byte
+	_, err := createWithHooks(secret, passes, bytes.NewReader(patternBytes(512)), fastKDF, &cryptoHooks{
+		seal: func(key, nonce, plaintext, aad []byte) ([]byte, error) {
+			if bytes.HasPrefix(aad, []byte(aadPayloadPrefix)) {
+				payloadSealBuf = partial()
+				return payloadSealBuf, errors.New("injected payload seal error")
+			}
+			return sealAESGCM(key, nonce, plaintext, aad)
+		},
+	})
+	assertErrIs(t, err, ErrVerify)
+	assertAllZeroSlice(t, payloadSealBuf)
+
+	// create: share-wrap seal hook returns a non-nil buffer alongside an error.
+	var shareSealBuf []byte
+	_, err = createWithHooks(secret, passes, bytes.NewReader(patternBytes(512)), fastKDF, &cryptoHooks{
+		seal: func(key, nonce, plaintext, aad []byte) ([]byte, error) {
+			if bytes.HasPrefix(aad, []byte(aadSharePrefix)) {
+				shareSealBuf = partial()
+				return shareSealBuf, errors.New("injected share seal error")
+			}
+			return sealAESGCM(key, nonce, plaintext, aad)
+		},
+	})
+	assertErrIs(t, err, ErrVerify)
+	assertAllZeroSlice(t, shareSealBuf)
+
+	arts := fastArtifacts(t, secret, passes)
+
+	// unlock: wrapped-share open hook returns a non-nil buffer with an error.
+	var shareOpenBuf []byte
+	_, err = unlockWithHooks([2][]byte{arts[0], arts[1]}, [2][]byte{passes[0], passes[1]}, fastKDF, &cryptoHooks{
+		open: func(key, nonce, ciphertext, aad []byte) ([]byte, error) {
+			if bytes.HasPrefix(aad, []byte(aadSharePrefix)) {
+				shareOpenBuf = partial()
+				return shareOpenBuf, errors.New("injected share open error")
+			}
+			return openAESGCM(key, nonce, ciphertext, aad)
+		},
+	})
+	assertErrIs(t, err, ErrAuthentication)
+	assertAllZeroSlice(t, shareOpenBuf)
+
+	// unlock: payload open hook returns a non-nil buffer with an error.
+	var payloadOpenBuf []byte
+	_, err = unlockWithHooks([2][]byte{arts[0], arts[1]}, [2][]byte{passes[0], passes[1]}, fastKDF, &cryptoHooks{
+		open: func(key, nonce, ciphertext, aad []byte) ([]byte, error) {
+			if bytes.HasPrefix(aad, []byte(aadPayloadPrefix)) {
+				payloadOpenBuf = partial()
+				return payloadOpenBuf, errors.New("injected payload open error")
+			}
+			return openAESGCM(key, nonce, ciphertext, aad)
+		},
+	})
+	assertErrIs(t, err, ErrAuthentication)
+	assertAllZeroSlice(t, payloadOpenBuf)
+
+	// rotate: old wrapped-share open hook returns a non-nil buffer with an error.
+	var rotateOpenBuf []byte
+	_, err = rotateWithHooks([2][]byte{arts[0], arts[1]}, [2][]byte{passes[0], passes[1]}, newPasses, bytes.NewReader(patternBytes(512)), fastKDF, &cryptoHooks{
+		open: func(key, nonce, ciphertext, aad []byte) ([]byte, error) {
+			if bytes.HasPrefix(aad, []byte(aadSharePrefix)) {
+				rotateOpenBuf = partial()
+				return rotateOpenBuf, errors.New("injected rotate open error")
+			}
+			return openAESGCM(key, nonce, ciphertext, aad)
+		},
+	})
+	assertErrIs(t, err, ErrAuthentication)
+	assertAllZeroSlice(t, rotateOpenBuf)
+
+	// rotate: pre-write payload open failure returning partial output must also
+	// zero the returned buffer; fail after the old pair's three opens succeed.
+	openCalls := 0
+	var prewriteOpenBuf []byte
+	_, err = rotateWithHooks([2][]byte{arts[0], arts[1]}, [2][]byte{passes[0], passes[1]}, newPasses, bytes.NewReader(patternBytes(512)), fastKDF, &cryptoHooks{
+		open: func(key, nonce, ciphertext, aad []byte) ([]byte, error) {
+			openCalls++
+			if openCalls > 3 && bytes.HasPrefix(aad, []byte(aadPayloadPrefix)) {
+				prewriteOpenBuf = partial()
+				return prewriteOpenBuf, errors.New("injected prewrite payload open error")
+			}
+			return openAESGCM(key, nonce, ciphertext, aad)
+		},
+	})
+	assertErrIs(t, err, ErrVerify)
+	assertAllZeroSlice(t, prewriteOpenBuf)
+}
+
 func TestSelfTestZeroizesOwnedBuffers(t *testing.T) {
 	secret := []byte("selftest zeroization secret")
 	passes := [3][]byte{

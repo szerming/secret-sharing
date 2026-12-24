@@ -72,8 +72,8 @@ overclaimed.
 
 ## Verification status
 
-- **Completed:** Security contract/non-goals in frame/spec §2; CLI architecture analysis and hardware/daemon rejection recorded in stack; no code yet.
-- **Pending (release gate):** PTY/log/argv/env capture tests, zeroing canary tests, TTY/terminal fault tests, FMEA FM-03/04/30/36 residual acceptance by security reviewer. Owner: Maintainer/Security reviewer.
+- **Completed:** Security contract/non-goals in frame/spec §2; CLI architecture analysis and hardware/daemon rejection recorded in stack; PTY/log/argv/env/temp capture tests, zeroing canaries (including injected hook error-buffer zeroing), terminal fault/echo-restoration tests; independent security review 2026-12-24 (`docs/architecture/family-recovery-vault/reviews/2026-12-24-security-release-gate.md`, PASS 0 blockers); FMEA FM-03/04/30/36 residuals accepted with operational mitigations in `docs/operations.md`; format freeze approved 2026-12-24.
+- **Open (distribution gate):** non-Linux runtime PTY/console tests, six cross-OS pairs, physical oldest-device/actual OOM-kill evidence and Q-003 remain open blockers in `docs/release-gate/2026-12-24.md`; no secure-erasure or compromised-endpoint claim is made.
 
 ## Kill criterion
 

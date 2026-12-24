@@ -84,8 +84,8 @@ vectors.
 
 ## Verification status
 
-- **Completed:** NFC/control-character policy design, license/norm/term evidence (`EVD-07/08/15/20/21`), 512-byte policy cap analysis; no platform PTY measurements yet.
-- **Pending (conditional release gate):** Per-OS PTY tests for 512/513 bounds, control-character rejection, echo restoration, controlling-TTY behavior; owner sign-off Q-001/ASM-05; confirm no truncation/alteration on each supported target or replace with raw-mode bounded reader. AD-006 conditions recorded in approval; no claim of completed per-target tests. Owner: Maintainer/Project owner.
+- **Completed (2026-12-24):** NFC/control-character policy design, license/norm/term evidence (`EVD-07/08/15/20/21`), 512-byte policy cap analysis; raw-mode bounded terminal adapter implemented (Unix/Windows compile-checked; Linux PTY executed); Linux PTY/policy tests pass for 512/513 bounds, control-character rejection, no echo/leak, controlling-TTY behavior, echo restoration on success/error/SIGINT, prompt snapshots; Q-001/ASM-05 owner sign-off recorded 2026-12-24 (`docs/release-gate/2026-12-24-owner-signoff.md`, delegated record); v1 format/passphrase-policy freeze approved 2026-12-24 (`docs/release-gate/2026-12-24-format-freeze.md`); scripted recovery/restore drills passed with no passphrase/secret content recorded.
+- **Open (distribution gate):** macOS/Windows runtime PTY/console tests and real human non-technical usability drill were not executed here (compile-checked/CI-wired/manual-gated; human drill limitation documented); non-Linux runtime validation remains a release/distribution gate. If any target truncates/alters 512-byte or control-character passphrases, or NFC vectors change, reopen REV-6/this ADR before distribution. Owner: Maintainer/Project owner.
 
 ## Kill criterion
 

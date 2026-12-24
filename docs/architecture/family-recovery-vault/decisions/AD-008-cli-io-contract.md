@@ -75,8 +75,8 @@ secret. Help/version snapshots.
 
 ## Verification status
 
-- **Completed:** CLI grammar/output/exit/error contract specified; advisory text and TTY opt-in defined; no Go CLI implementation yet.
-- **Pending (release gate):** CLI PTY/stdout/stderr/exit-code tests, selftest report tests, no-secret argv/env/log checks, terminal fault tests; owner Maintainer.
+- **Completed:** CLI grammar/output/exit/error contract specified; advisory text and TTY opt-in defined; Go CLI create/unlock/rotate/selftest/version/help implemented; CLI unit/PTY/stdout/stderr/exit-code/selftest-report tests, no-secret argv/env/log checks, terminal fault/echo-restoration tests pass on Linux; scripted two-member recovery + backup restore drills pass with hidden PTY prompts and exact stdout; independent security review PASS 0 blockers; format freeze approved 2026-12-24.
+- **Open (distribution gate):** macOS/Windows runtime CLI PTY/console tests and human non-technical usability drill remain not executed here and block distribution in `docs/release-gate/2026-12-24.md`.
 
 ## Kill criterion
 

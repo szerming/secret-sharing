@@ -199,6 +199,7 @@ func rotatePrompterWithHooks(oldArtifacts [2][]byte,
 				keptNorm = norm
 				break
 			}
+			zeroBytes(share)
 			zeroBytes(norm)
 			if errors.Is(unwrapErr, ErrAuthentication) {
 				if attempt == 3 {

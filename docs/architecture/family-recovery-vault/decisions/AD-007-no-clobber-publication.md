@@ -77,8 +77,8 @@ two files alone), and cross-OS publisher tests.
 
 ## Verification status
 
-- **Completed:** Publisher design and Go stdlib API evidence (`EVD-16`); failure/rollback semantics specified; independent reference tool does not write files.
-- **Pending (release gate):** Go publisher tests (pre-existing/symlink/alias/race/disk-full/kill points/identity rollback), cross-OS FS matrix; owner Maintainer.
+- **Completed:** Publisher design and Go stdlib API evidence (`EVD-16`); failure/rollback semantics specified; Go publisher no-clobber `os.Link` implementation with 0600 temps, identity+bytes-checked rollback, pre-existing/symlink/alias/race/disk-full/fault/kill-point tests pass on Linux; Windows/Darwin publisher tests compile-checked and CI-wired; independent security review confirmed publication/rollback controls with 0 blockers (`reviews/2026-12-24-security-release-gate.md`); accepted residual: pathname-based rollback TOCTOU outside endpoint trust model.
+- **Open (distribution gate):** non-Linux runtime filesystem matrix and Q-003/public distribution remain open in `docs/release-gate/2026-12-24.md`; any overwrite/identity-rollback failure reopens this ADR.
 
 ## Kill criterion
 

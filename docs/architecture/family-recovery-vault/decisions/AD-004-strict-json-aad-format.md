@@ -77,8 +77,8 @@ checksum/free-form fields; fuzz corpus bounded ≤2 MiB; fresh-context review.
 
 ## Verification status
 
-- **Completed:** Go 1.27 json/v2 behavior evidence (`EVD-02/03`), exact AAD byte vectors and full artifact KATs in `docs/test-vectors.md`, Python reference strict parse/unlock verified.
-- **Pending (release gate):** Go parser implementation/golden/malformed/fuzz corpus tests, explicit null/integer-lexeme/trailing validation tests, tamper matrix. Owner: Maintainer/Security reviewer.
+- **Completed:** Go 1.27 json/v2 behavior evidence (`EVD-02/03`), exact AAD byte vectors and full artifact KATs in `docs/test-vectors.md`, Python reference strict parse/unlock verified; hand-written strict Go parser rejects duplicate/escaped/unknown/missing/null/wrong-type/UTF-8/integer-lexeme/base64/length/trailing/oversize inputs; golden/malformed corpus, all-truncation-prefix, tamper matrix, fuzz tests and security review passed (`docs/architecture/family-recovery-vault/reviews/2026-12-24-security-release-gate.md`, PASS 0 blockers); lead-whitespace acceptance is documented policy (trailing whitespace rejected as required); v1 format freeze approved 2026-12-24.
+- **Open (distribution gate):** no format blockers; non-Linux runtime/CI/manual and Q-003 distribution gates remain open in `docs/release-gate/2026-12-24.md`; any non-JSON/streaming >1 MiB or parser defect reopens `REV-5`/this ADR.
 
 ## Kill criterion
 

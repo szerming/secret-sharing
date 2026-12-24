@@ -7,15 +7,11 @@ assumption without an owner and a resolution method is a guess wearing a suit.
 
 | ID | Type | Statement | Confidence | Impact | Resolution method | Ticket | Owner | Kill criterion | Due |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| ASM-01 | assumption | No existing TypeScript-produced vault must be opened; fresh Go format is acceptable. | high | high | Repository inspection found only concept and questionnaire docs; confirm with owner before implementation freeze. | none | Project owner | Any real TS-produced vault must be opened | 2027-01-15 |
 | ASM-02 | assumption | Target recovery device has ≥512 MiB available and an interactive terminal. | medium | medium | Benchmark create/unlock on oldest member device during implementation spike; record minimum in README. | benchmark ticket | Maintainer | Target device cannot complete 128 MiB scrypt derivation within 30 s or OOMs | 2027-02-15 |
 | ASM-03 | assumption | Members can store and use high-entropy passphrases via password manager or generated phrase; CLI enforces only length and distinctness. | medium | high | Operations guidance; recovery drill; FMEA residual risk acceptance. | none | Vault owner | Repeated drills show passphrase loss or widespread weak phrases | 2027-02-15 |
 | ASM-04 | assumption | OS, terminal, and hardware are trusted not to record or exfiltrate keystrokes or process memory. | high | high | Document as non-goal; test only CLI-level hygiene; do not claim endpoint security. | none | Security reviewer | Requirement emerges for compromised-host protection | 2027-02-15 |
-| ASM-05 | assumption | A 14-Unicode-code-point minimum passphrase length is an accepted product policy baseline taken from questionnaire Q10, not an empirically derived entropy threshold. | medium | medium | Project owner and security reviewer sign off at spec review; record as policy in README/spec and revisit if guidance or drills show inadequacy. | none | Project owner | Security reviewer or project owner rejects 14 code points or adopts a sourced higher policy | 2027-01-15 |
 | ASM-06 | assumption | AI coding proficiency for the selected Go/x-crypto/JSON v2/terminal/publisher APIs is unmeasured; expected to be adequate because APIs are idiomatic and small. | low | low | First implementation sprint trial; record friction/issues; no decision relies on an AI benchmark. | implementation sprint | Maintainer | Repeated unsafe misuse or rework >2 days on a selected API | 2027-02-15 |
-| Q-001 | question | Are 1 MiB max secret and 512-byte max raw/NFC passphrase acceptable limits for v1? | — | low | Project owner sign-off on implementation spec. | none | Project owner | Rejection of either limit | 2027-01-15 |
 | Q-003 | question | Has the intended public redistribution mode (source and/or binary) been checked against BSD-3-Clause notice/source obligations and project licence? | — | medium | Preconditions and automated gate recorded in `docs/licensing.md` (`LICENSE`, `THIRD_PARTY_NOTICES.md`, source archive, release checks). Project owner must record the specific public distribution mode and legal/compliance sign-off before any public release; no public distribution is claimed; private family use does not require it. | ticket #7 gate | Project owner | Public distribution blocked until specific mode/sign-off recorded | 2027-01-15 |
-| Q-004 | question | Will the in-tree Shamir implementation and review be documented as spec-derived (not copied from Vault/MPL/BUSL source) with an access/provenance record before release? | — | high | Implement from spec §4.4/KATs; reviewer records provenance/access review and confirms no vendored source lines; include in archival bundle. | Shamir implementation gate | Maintainer | Any copied/licence-contaminated code or missing provenance record | 2027-01-15 |
 | ASM-08 | assumption | x/crypto, x/text, x/term remain maintained alongside supported Go releases; package docs give no independent EOL calendar. | medium | medium | Monthly Go release/security advisory and module changelog check; upgrade/rebuild plan; evidence review at REV-2/REV-3. | monthly ops | Maintainer | Upstream abandonment, no security patch, or incompatibility with pinned Go | 2027-02-15 |
 | RSK-01 | risk | Weak or human-chosen passphrases remain guessable offline once two artifacts are stolen. | — | high | Enforce 14 code points, distinctness, scrypt 128 MiB, guidance; residual accepted and stated in FMEA. Observable leading indicators (no passphrase content recorded): semiannual drill first-attempt unlock failure/retry count and facilitator interventions; password-manager guidance acknowledgment (yes/no); threshold >1 failed attempt or any intervention triggers re-brief. Owner Project owner, review semiannual (03-stack §5.3). | none | Security reviewer | Any passphrase shorter than policy or repeated across members | 2027-02-15 |
 | RSK-02 | risk | 128 MiB scrypt working set may be slow or fail on very old family devices. | — | medium | Measure on oldest target; fixed suite cannot weaken per artifact; if unacceptable, create new vault format version with tuned OWASP-equivalent profile. | benchmark ticket | Maintainer | >30 s create or OOM on target device | 2027-02-15 |
@@ -61,6 +57,10 @@ that would reopen it.
 | --- | --- | --- | --- | --- |
 | Q-002 | Which license will the project's own code use? | Resolved: project licence is BSD-3-Clause, copyright line `Copyright (c) 2026 Family Recovery Vault contributors`, owner Project owner, with third-party BSD-3 notices and public-distribution gate recorded. | `LICENSE`, `THIRD_PARTY_NOTICES.md`, `docs/licensing.md`, `AD-009-project-licence.md`, `release/SBOM.json`; `EVD-19`–`EVD-23`, `EVD-32`–`EVD-35`. | 2026-12-24 |
 | ASM-07 | `go.sum`, SBOM and actual module graph would match pinned go.mod metadata (x/crypto v0.62.0, x/text v0.45.0, x/term v0.49.0, x/sys v0.51.0; selected packages import no tooling modules). | Verified: `go mod verify` all modules verified, `go mod tidy -diff` empty, `go list -m all`/`go mod graph`/`go.sum`/`go version -m` captured; only 4 build-list modules match EVD-27..30; graph-only `x/net`, `x/tools`, `x/mod`, `x/sync` are declared tagx-ignore, not imported/needed, sums match EVD-32..35; `govulncheck@v1.11.0` found no vulnerabilities. | `release/SBOM.json`, `release/module-graph.txt`, `release/build-info.json`, `docs/release-provenance.md`, `docs/implementation-notes.md` ticket #7. | 2026-12-24 |
+| ASM-01 | No existing TypeScript-produced vault must be opened; fresh Go format is acceptable. | Confirmed by delegated project-owner sign-off 2026-12-24 for v1 format freeze: no TS-produced vault compatibility/migration required; fresh Go strict v1 JSON format (`family-vault-member/v1`) accepted; kill criterion (real TS vault required) reopens REV-1/AD-001. | `docs/release-gate/2026-12-24-owner-signoff.md`, `docs/release-gate/2026-12-24-format-freeze.md`, `AD-001`, `AD-004`, `EVD-43`; `docs/release-gate/2026-12-24.md`. | 2026-12-24 |
+| ASM-05 | A 14-Unicode-code-point minimum passphrase length is an accepted product policy baseline taken from questionnaire Q10, not an empirically derived entropy threshold. | Accepted by delegated project-owner sign-off 2026-12-24 as explicit v1 policy baseline (not entropy claim), with 512-byte raw/NFC caps, control-character rejection, NFC-only, pairwise distinctness/rotation reuse checks; retained residual offline-guessing risk FM-01/RSK-01; REV-6 open. | `docs/release-gate/2026-12-24-owner-signoff.md`, `AD-006`, `docs/release-gate/2026-12-24-format-freeze.md`, `EVD-43`. | 2026-12-24 |
+| Q-001 | Are 1 MiB max secret and 512-byte max raw/NFC passphrase acceptable limits for v1? | Resolved/accepted by delegated project-owner sign-off 2026-12-24: 1 MiB secret, 512-byte raw/NFC passphrase, 14-code-point create minimum accepted; boundary tests and format-freeze record reference it. | `docs/release-gate/2026-12-24-owner-signoff.md`, `docs/release-gate/2026-12-24-format-freeze.md`, `AD-006`, `EVD-43`. | 2026-12-24 |
+| Q-004 | Will the in-tree Shamir implementation and review be documented as spec-derived (not copied from Vault/MPL/BUSL source) with an access/provenance record before release? | Resolved: independent provenance/access review PASS 2026-12-24 confirms spec-derived `vault/shamir.go`, no HashiCorp/MPL/BUSL source or dependency; provenance review record + `AD-005-in-tree-shamir.md` required in rebuilt archival bundle and strict verification PASS. | `docs/architecture/family-recovery-vault/reviews/2026-12-24-provenance-access.md`, `docs/architecture/family-recovery-vault/decisions/AD-005-in-tree-shamir.md`, `scripts/build-archival-bundle.sh`, `scripts/verify-archival-bundle.sh`, `EVD-40`. | 2026-12-24 |
 
 ## Ticket #5 benchmark evidence update (2026-12-24)
 
@@ -78,6 +78,37 @@ that would reopen it.
   with wide margin; physical older-CPU latency risk remains open and any
   TGT-06 kill-criterion breach reopens `REV-2`/AD-003. No KDF parameters were
   lowered.
+
+## Ticket #8 release-gate evidence update (2026-12-24)
+
+- **Q-001, ASM-05, ASM-01, Q-004 retired** (see retired-items table above) via
+  delegated project-owner sign-off, independent security/provenance reviews,
+  `AD-005`/`AD-006`, and archival-bundle inclusion; no fabricated human
+  signature is claimed.
+- **Format freeze approved** for v1 format/crypto/passphrase-policy baseline on
+  2026-12-24 after FF-01..FF-07 passed
+  (`docs/release-gate/2026-12-24-format-freeze.md`); format freeze is distinct
+  from public-distribution/release approval.
+- **Independent security review** PASS with 0 blockers
+  (`docs/architecture/family-recovery-vault/reviews/2026-12-24-security-release-gate.md`,
+  `EVD-39`); **provenance/access review** PASS
+  (`.../reviews/2026-12-24-provenance-access.md`, `EVD-40`).
+- **Scripted drills** executed 2026-12-24: two-member recovery SOP walkthrough
+  PASS (`docs/drills/2026-12-24-two-member-recovery.md`, `EVD-41`; scripted
+  roles, real human non-technical usability still unverified) and backup
+  restore with simulated loss/corruption PASS
+  (`docs/drills/2026-12-24-backup-restore.md`, `EVD-42`; 3/3 selftest, exact
+  unlock, corrupted decoy rejected, bundle/vector readability PASS, 6.803 s
+  ≤1800 s RTO); no passphrase/secret content recorded.
+- **Still open and blocking distribution:** **Q-003** public redistribution
+  mode/legal-compliance sign-off (public distribution NOT approved); non-Linux
+  runtime PTY/console tests, six ordered cross-OS pairs, and CI workflow run
+  not observed; real human non-technical two-member usability drill; **ASM-02 /
+  RSK-02** physical oldest-device evidence and actual OS OOM-kill drill;
+  synthetic partial-set/fork drill; scheduled annual custody/handover/archival
+  review, quarterly non-revocation audit, monthly advisory cadence, production
+  rotation 3/3 record, and full independent reimplementation/TCO measurement.
+  Details: `docs/release-gate/2026-12-24.md` §5 and `EVD-44`/`EVD-45`.
 
 ## Ticket #7 supply-chain and licence evidence update (2026-12-24)
 

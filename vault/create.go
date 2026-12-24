@@ -124,6 +124,9 @@ func buildArtifactsWithHooks(secret []byte, norm [3][]byte, vaultID [VaultIDByte
 	ct, err := h.seal(dek[:], payloadNonce[:], secret, payloadAAD)
 	zeroBytes(payloadAAD)
 	if err != nil {
+		// Defensive: a custom/injected seal hook could return partial output
+		// alongside an error; never leave such a buffer unzeroed.
+		zeroBytes(ct)
 		return out, fmt.Errorf("%w: payload encryption failed: %w", ErrVerify, err)
 	}
 	payloadCT = ct
@@ -218,10 +221,12 @@ func wrapShareWithSeal(share, passNorm, salt []byte, rng io.Reader, aad []byte, 
 		return err
 	}
 	sealed, err := seal(key, nonceOut[:], share, aad)
+	// Defensive: zero any non-nil output even when a custom/injected seal hook
+	// also returns an error (production sealAESGCM returns nil on error).
+	defer zeroBytes(sealed)
 	if err != nil {
 		return fmt.Errorf("%w: share wrap failed: %w", ErrVerify, err)
 	}
-	defer zeroBytes(sealed)
 	if len(sealed) != WrappedShareBytes {
 		return fmt.Errorf("%w: wrapped share length %d", ErrVerify, len(sealed))
 	}

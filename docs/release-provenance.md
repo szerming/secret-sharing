@@ -149,7 +149,13 @@ Result: **No vulnerabilities found** (`govulncheck@v1.11.0`, Go 1.27.5,
 vulnerability DB updated 2026-12-16 21:59:06 UTC, exit 0). This is a
 point-in-time scan; monthly advisory/evidence rechecks remain required
 (`docs/operations.md`). Re-run with `scripts/verify-supply-chain.sh` (requires
-`govulncheck` in `PATH` or `GOVULNCHECK`).
+`govulncheck` in `PATH` or `GOVULNCHECK`). Ticket #8 added a pinned
+`govulncheck@v1.11.0` install/run step to `.github/workflows/ci.yml`
+(`cross-check` job) as the CI vulnerability gate; **no CI workflow run is
+observed/claimed locally**, and the recorded local evidence remains this
+2026-12-24 `govulncheck@v1.11.0` scan. Ticket #8 also added
+`actions/setup-python` to the platform-tests matrix so the fail-closed
+1,000-vector Shamir differential test has Python on Linux/macOS/Windows CI.
 
 ## 5. Release builds and `go version -m`
 
@@ -209,11 +215,16 @@ dist/familyvault-windows-amd64.exe: go1.27.5
 	build	GOAMD64=v1
 ```
 
+Ticket #8 rebuilt the release binaries after defensive zeroization and
+fail-closed differential-test production-code changes; current recorded hashes
+(reproducible by `scripts/build-release.sh --reproduce` and stored in
+`release/build-info.json`/`release/SHA256SUMS`) are:
+
 | Target | Binary (local `dist/`, not committed) | Size (bytes) | SHA-256 |
 | --- | --- | ---: | --- |
-| linux/amd64 | `familyvault-linux-amd64` | 3,734,134 | `741de4d637614dd7ad378a128941bcd6bf03612618379783bd13d7424f4360e6` |
-| darwin/arm64 | `familyvault-darwin-arm64` | 3,500,130 | `b8eecfbd819110eeaaece3df6d6814149e2b59f76b400cd281fede0aa846152e` |
-| windows/amd64 | `familyvault-windows-amd64.exe` | 4,062,208 | `e78d16be721e9332c61f72978f7c4d90a5346fb9707b1ca22e7077421c202c41` |
+| linux/amd64 | `familyvault-linux-amd64` | 3,734,862 | `df7fe4d2600e1ed033076c04df5cb4594a99c1332992cafeefcda926256ca56f` |
+| darwin/arm64 | `familyvault-darwin-arm64` | 3,500,130 | `a1ac96d1b88f5d994ffa18ffd91cfb079a8d99b8d136c5ba528ff1c38f3bdf35` |
+| windows/amd64 | `familyvault-windows-amd64.exe` | 4,067,344 | `b9eb46e6ebe7d827c6b3f54ca723a9d095d5e1c38e57cfc29d21a737492a40e1` |
 
 The recorded checksums live in `release/SHA256SUMS` and
 `release/build-info.json`; binaries are **not** committed to the repository.
@@ -246,4 +257,6 @@ BSD-3-Clause notices, accessible corresponding source archive for pinned
 versions, matching SBOM/graph/build checksums, no `replace`/unpinned paths,
 and recorded Q-003 distribution-mode/legal-compliance owner sign-off. Private
 source-built family use does not claim that public release gate has been
-exercised.
+exercised. Ticket #8 (`docs/release-gate/2026-12-24.md`) leaves **Q-003 open
+and public distribution NOT approved**; independent security/provenance
+reviews and the rebuilt archival bundle are recorded there.

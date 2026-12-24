@@ -116,6 +116,14 @@ REQUIRED=(
   docs/tco-retention.md
   docs/release-provenance.md
   docs/benchmarks.md
+  docs/architecture/family-recovery-vault/decisions/AD-005-in-tree-shamir.md
+  docs/architecture/family-recovery-vault/reviews/2026-12-24-security-release-gate.md
+  docs/architecture/family-recovery-vault/reviews/2026-12-24-provenance-access.md
+  docs/release-gate/2026-12-24.md
+  docs/release-gate/2026-12-24-owner-signoff.md
+  docs/release-gate/2026-12-24-format-freeze.md
+  docs/drills/2026-12-24-two-member-recovery.md
+  docs/drills/2026-12-24-backup-restore.md
   tools/reference_v1.py
   testdata/frozen-v1/artifact1.json
   testdata/frozen-v1/artifact2.json
@@ -149,6 +157,7 @@ REQUIRED=(
   scripts/build-release.sh
   scripts/verify-archival-bundle.sh
   scripts/verify-supply-chain.sh
+  scripts/run-drills.sh
 )
 for f in "${REQUIRED[@]}"; do
   if [[ ! -s "$f" ]]; then
@@ -181,6 +190,8 @@ assert m["schema"] == "familyvault-archival-exit-bundle/v1"
 assert m["format"] == "family-vault-member/v1"
 assert m["toolchain"] == "go1.27.5"
 assert sorted(m["targets"]) == ["darwin/arm64", "linux/amd64", "windows/amd64"]
+assert len(m["review_records"]) == 3
+assert len(m["release_gate_records"]) == 5
 sbom = json.loads(Path("release/SBOM.json").read_text())
 assert sbom["schema"] == "familyvault-sbom/v1"
 assert len(sbom["modules"]) == 8

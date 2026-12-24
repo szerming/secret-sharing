@@ -79,8 +79,8 @@ comparison and sensitivity analysis; `ARCH-CONTEXT.md` traces CON-01/02/06/11/12
 
 ## Verification status
 
-- **Completed:** Structural and sensitivity analysis in `02-shapes.md` with divergence review; independent AAD/artifact KATs in `docs/test-vectors.md` and Python reference `tools/reference_v1.py` (selftest and sample pair unlock verified). No distributed artifacts exist.
-- **Pending (release gate):** Go golden/malformed vector tests, three-pair round-trip, expected user-owner confirmation of ASM-01 (no TS vault required) before format freeze. Owner: Maintainer/Project owner.
+- **Completed:** Structural and sensitivity analysis in `02-shapes.md` with divergence review; independent AAD/artifact KATs in `docs/test-vectors.md` and Python reference `tools/reference_v1.py`; Go golden/malformed/fuzz vector tests, three-pair round-trip and tamper tests executed; no TS-vault compatibility assumption confirmed by delegated project-owner sign-off 2026-12-24 (`docs/release-gate/2026-12-24-owner-signoff.md`, `ASM-01` retired); v1 format freeze approved 2026-12-24 (`docs/release-gate/2026-12-24-format-freeze.md`).
+- **Open (distribution gate):** public distribution/Q-003 and non-Linux runtime/CI/manual validation remain open blockers recorded in `docs/release-gate/2026-12-24.md`; any real TS-produced vault requirement reopens `REV-1`/this ADR.
 
 ## Kill criterion
 

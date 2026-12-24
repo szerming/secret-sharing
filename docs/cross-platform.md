@@ -1,12 +1,16 @@
 # Cross-Platform Build, Terminal, and Interoperability Verification
 
-**Status:** Ticket #6 implementation and verification record (2026-12-24). This
-host is Linux `amd64` (Go 1.27.5, `CGO_ENABLED=0`). Linux runtime tests were
-executed here. macOS (`darwin/arm64`) and Windows (`windows/amd64`) product,
-tool, and test binaries were cross-compiled and compile-checked here; their
-runtime test suites are wired in `.github/workflows/ci.yml` and remain
-**CI-gated / not executed on this Linux host**. No runtime result, PTY run, or
-artifact from macOS/Windows is fabricated or committed as if it ran here.
+**Status:** Ticket #6 implementation and verification record (2026-12-24),
+extended by ticket #8 release-gate evidence. This host is Linux `amd64` (Go
+1.27.5, `CGO_ENABLED=0`). Linux runtime tests were executed here. macOS
+(`darwin/arm64`) and Windows (`windows/amd64`) product, tool, and test binaries
+were cross-compiled and compile-checked here; their runtime test suites are
+wired in `.github/workflows/ci.yml` and remain **CI-gated / not executed on
+this Linux host**. No runtime result, PTY run, or artifact from macOS/Windows
+is fabricated or committed as if it ran here. Ticket #8 approved the v1 format
+freeze (`docs/release-gate/2026-12-24-format-freeze.md`) but **non-Linux
+runtime tests, the six cross-OS pairs, and any CI run remain open
+release/distribution blockers** (`docs/release-gate/2026-12-24.md` §5).
 
 ## 1. Supported targets and build commands
 
@@ -49,14 +53,18 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go test -c -o /tmp/opencode/cli-darwin.t
 
 CI matrix (`.github/workflows/ci.yml`):
 
-- `cross-check` (ubuntu): `scripts/check-platforms.sh --no-tests` +
-  `scripts/interop.sh`.
+- `cross-check` (ubuntu): `go mod verify`, pinned
+  `golang.org/x/vuln/cmd/govulncheck@v1.11.0` install + `govulncheck ./...`,
+  `scripts/check-platforms.sh --no-tests`, and `scripts/interop.sh`.
 - `platform-tests` (ubuntu, macos-latest, windows-latest): `go mod verify`,
-  `go vet ./...`, `CGO_ENABLED=0 go test ./... -count=1 -timeout 480s`, native
-  builds, fixture verification, and creation of random 1 MiB artifacts.
+  `actions/setup-python` (for the fail-closed 1,000-vector Shamir differential
+  test), `go vet ./...`, `CGO_ENABLED=0 go test ./... -count=1 -timeout 480s`,
+  native builds, fixture verification, and creation of random 1 MiB artifacts.
 - `cross-os-interop` (ubuntu, macos-latest, windows-latest): downloads the
   artifacts produced on the other two OS runners and runs
   `familyvault-interop unlock-others`, executing the 6 ordered cross-OS pairs.
+- No CI workflow run is claimed locally; the workflow changes are
+  compile/config evidence only until an actual CI run is observed.
 
 ## 2. Terminal adapter design
 

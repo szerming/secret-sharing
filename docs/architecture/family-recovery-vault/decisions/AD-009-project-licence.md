@@ -93,6 +93,10 @@ flexibility; deferring selection blocks public release.
   automated checks added; private source-built use only.
 - **Pending (public distribution gate):** Q-003 owner record of distribution
   mode and BSD-3 notice/source compliance for an actual public release.
+  Ticket #8 release gate (`docs/release-gate/2026-12-24.md`) confirms Q-003
+  remains open and public distribution is **NOT approved**; private
+  source-built family use only, with independent provenance/access review PASS
+  and required bundle inclusion verified.
 
 ## Kill criterion
 

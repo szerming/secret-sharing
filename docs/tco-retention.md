@@ -4,8 +4,10 @@
 (2026-12-24). Dollar/hour ranges below are **estimates/ranges from the
 architecture stack dossier (§5.2, `ASM-09`), not measured invoices or timings**.
 Measured performance numbers are only those actually recorded in
-`docs/benchmarks.md`; no operational drill, full independent reimplementation,
-or public distribution is claimed as measured here.
+`docs/benchmarks.md`. Ticket #8 executed two scripted release-gate drills on
+2026-12-24 (`docs/drills/`), but human non-technical usability drill time,
+full independent reimplementation effort, and public distribution remain
+unmeasured/open; see `docs/release-gate/2026-12-24.md`.
 
 ## 1. TCO / unit-economics ranges (planning estimate)
 

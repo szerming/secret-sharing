@@ -199,7 +199,7 @@ for _ in range(1000):
 		}
 	}
 	if pythonBin == "" {
-		t.Skip("python3/python not found; independent Shamir differential skipped")
+		t.Fatal("python3/python not found; independent 1,000-vector Shamir differential test requires Python (install python3 or python; fail-closed in release verification)")
 	}
 	cmd := exec.Command(pythonBin, "-B", "-c", python, refPath)
 	var stderr bytes.Buffer

@@ -390,7 +390,7 @@ func TestRotateGenerationBoundsAndVerificationFailure(t *testing.T) {
 	// coeff(32), then salt/nonce per member (28 each), total 160 bytes across
 	// 9 draw sites. Exercise failure/short read at every byte boundary for both
 	// the direct and prompter rotation paths.
-	const totalRotateDrawBytes = 32 + 12 + 32 + 3*(16 + 12)
+	const totalRotateDrawBytes = 32 + 12 + 32 + 3*(16+12)
 	for limit := 0; limit < totalRotateDrawBytes; limit++ {
 		capture, kdf = newCapturingKDF(fastKDF)
 		out, err = rotateWith(firstTwo(arts), [2][]byte{passes[0], passes[1]}, newPasses, &failAfterReader{limit: limit, err: errors.New("rotate rng")}, kdf)

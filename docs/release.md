@@ -5,11 +5,19 @@
 `CGO_ENABLED=0`
 **Supported release targets:** `linux/amd64`, `darwin/arm64`, `windows/amd64`
 **Status:** Local release build and checksums verified on Linux `amd64` on
-2026-12-24; no CI run or public distribution is claimed. macOS/Windows binaries
+2026-12-24 (ticket #8 rebuild: defensive hook-error zeroization, fail-closed
+Python differential, exact artifact-size assertion, `Unlock` precedence
+alignment); no CI run or public distribution is claimed. Ticket #8 format
+freeze is approved (`docs/release-gate/2026-12-24-format-freeze.md`), but
+release/public distribution remains **GATED** on the open blockers in
+`docs/release-gate/2026-12-24.md` §5 (Q-003 public redistribution, non-Linux
+runtime/cross-OS/CI, real human non-technical drill, ASM-02 physical oldest
+device, actual OS OOM-kill drill, scheduled cadences). macOS/Windows binaries
 are cross-compiled here; their runtime tests remain CI/manual-gated
 (`docs/cross-platform.md`).
 
-See `docs/licensing.md` for the Q-002 project licence and the mandatory
+See `docs/release-gate/2026-12-24.md` for the final gate record and
+`docs/licensing.md` for the Q-002 project licence and the mandatory
 public-distribution gate, `docs/release-provenance.md` for the recorded
 supply-chain/vulnerability evidence, `docs/operations.md` for the operator SOP,
 and `docs/tco-retention.md` for cost/retention handover.
@@ -96,9 +104,9 @@ Expected local build metadata (recorded in `release/build-info.json` and
 
 | Target | `dist/` binary | Size (bytes) | SHA-256 |
 | --- | --- | ---: | --- |
-| linux/amd64 | `familyvault-linux-amd64` | 3,734,134 | `741de4d637614dd7ad378a128941bcd6bf03612618379783bd13d7424f4360e6` |
-| darwin/arm64 | `familyvault-darwin-arm64` | 3,500,130 | `b8eecfbd819110eeaaece3df6d6814149e2b59f76b400cd281fede0aa846152e` |
-| windows/amd64 | `familyvault-windows-amd64.exe` | 4,062,208 | `e78d16be721e9332c61f72978f7c4d90a5346fb9707b1ca22e7077421c202c41` |
+| linux/amd64 | `familyvault-linux-amd64` | 3,734,862 | `df7fe4d2600e1ed033076c04df5cb4594a99c1332992cafeefcda926256ca56f` |
+| darwin/arm64 | `familyvault-darwin-arm64` | 3,500,130 | `a1ac96d1b88f5d994ffa18ffd91cfb079a8d99b8d136c5ba528ff1c38f3bdf35` |
+| windows/amd64 | `familyvault-windows-amd64.exe` | 4,067,344 | `b9eb46e6ebe7d827c6b3f54ca723a9d095d5e1c38e57cfc29d21a737492a40e1` |
 
 If maintainers intentionally change pinned source/dependencies, regenerate
 manifests with `scripts/build-release.sh --write-manifest`, rebuild the
@@ -143,24 +151,33 @@ cat release/familyvault-v1-archival-exit-bundle.tar.gz.sha256
 The reproducible bundle script assembles the frozen exit bundle (normative
 spec, glossary, frozen test vectors/fixtures, Python reference tool, pinned
 source snapshot with `go.mod`/`go.sum`, SBOM/module graph, build instructions,
-checksums/manifest, `LICENSE` + `THIRD_PARTY_NOTICES.md`, full SOP/FMEA/
-cross-platform docs, and TCO/retention instructions) with deterministic tar/gzip
-metadata. The verification script checks the outer SHA-256, internal
-`SHA256SUMS`, required member list, excluded local/secrets paths, JSON
-manifests, Python reference selftest, frozen vector unlock (when Python
-`cryptography` is available), and a source rebuild comparison against
-`release/build-info.json` (when Go 1.27.5 and module cache are available);
-unavailable optional steps are printed explicitly as `SKIP`, never faked.
-Keep custodian copies of the bundle archive and its `.sha256` separate from live
-member artifacts; see `docs/operations.md` and `docs/tco-retention.md`.
+checksums/manifest, `LICENSE` + `THIRD_PARTY_NOTICES.md`, full SOP/FMEA/QAS/
+cross-platform docs, TCO/retention instructions, independent security and
+provenance/access review records, `AD-005`, release-gate record, owner
+sign-off, format-freeze decision, and sanitized drill records) with
+deterministic tar/gzip metadata. The verification script checks the outer
+SHA-256, internal `SHA256SUMS`, required member list (including reviews, AD-005,
+release gate/drills/sign-off/format-freeze, and `scripts/run-drills.sh`),
+excluded local/secrets paths, JSON manifests, Python reference selftest, frozen
+vector unlock (when Python `cryptography` is available), and a source rebuild
+comparison against `release/build-info.json` (when Go 1.27.5 and module cache
+are available); unavailable optional steps are printed explicitly as `SKIP`,
+never faked. Keep custodian copies of the bundle archive and its `.sha256`
+separate from live member artifacts; see `docs/operations.md` and
+`docs/tco-retention.md`.
 
 ## 5. What this release does not claim
 
-- No CI workflow run is claimed by the local ticket #7 evidence.
+- No CI workflow run is claimed by the local ticket #7/#8 evidence; the pinned
+  CI `govulncheck@v1.11.0` step and cross-platform jobs are configured but not
+  locally observed (`docs/release-gate/2026-12-24.md`).
 - macOS/Windows runtime tests and the six cross-OS artifact-exchange pairs
-  remain CI/manual-gated (`docs/cross-platform.md`).
-- No backup/restore, timed recovery, partial-set/fork, or physical
-  oldest-device drill has been run; operator drills remain required by
-  `docs/operations.md`.
-- Public redistribution remains gated on Q-003 owner sign-off; private
-  source-built family use is the current distribution mode.
+  remain CI/manual-gated (`docs/cross-platform.md`); they are open distribution
+  blockers.
+- Scripted two-member recovery and backup/restore drills passed 2026-12-24 with
+  sanitized records (`docs/drills/`), but a real human non-technical usability
+  drill, synthetic partial-set/fork drill, actual OS OOM-kill drill, and
+  physical oldest-device benchmark have not been run; those remain open
+  operational/distribution gates.
+- Public redistribution remains gated on Q-003 owner sign-off and is **NOT
+  approved**; private source-built family use is the current distribution mode.

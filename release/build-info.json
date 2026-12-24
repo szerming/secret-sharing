@@ -10,8 +10,8 @@
   "build_command": "CGO_ENABLED=0 GOOS=<os> GOARCH=<arch> go build -trimpath -buildvcs=false -o dist/familyvault-<os>-<arch>[.exe] ./cmd/familyvault",
   "reproducibility": "Repeat builds on Linux amd64 with Go 1.27.5, CGO_ENABLED=0, -trimpath -buildvcs=false, and pinned modules produce byte-identical binaries (also verified from a different source directory). Bit-identical output is not claimed across different toolchain patches, GOAMD64/GOARM64 levels, or build flags; retain the exact Go 1.27.5 archives and module hashes.",
   "targets": [
-    {"os": "linux", "arch": "amd64", "path": "dist/familyvault-linux-amd64", "sha256": "741de4d637614dd7ad378a128941bcd6bf03612618379783bd13d7424f4360e6", "size": 3734134},
-    {"os": "darwin", "arch": "arm64", "path": "dist/familyvault-darwin-arm64", "sha256": "b8eecfbd819110eeaaece3df6d6814149e2b59f76b400cd281fede0aa846152e", "size": 3500130},
-    {"os": "windows", "arch": "amd64", "path": "dist/familyvault-windows-amd64.exe", "sha256": "e78d16be721e9332c61f72978f7c4d90a5346fb9707b1ca22e7077421c202c41", "size": 4062208}
+    {"os": "linux", "arch": "amd64", "path": "dist/familyvault-linux-amd64", "sha256": "df7fe4d2600e1ed033076c04df5cb4594a99c1332992cafeefcda926256ca56f", "size": 3734862},
+    {"os": "darwin", "arch": "arm64", "path": "dist/familyvault-darwin-arm64", "sha256": "a1ac96d1b88f5d994ffa18ffd91cfb079a8d99b8d136c5ba528ff1c38f3bdf35", "size": 3500130},
+    {"os": "windows", "arch": "amd64", "path": "dist/familyvault-windows-amd64.exe", "sha256": "b9eb46e6ebe7d827c6b3f54ca723a9d095d5e1c38e57cfc29d21a737492a40e1", "size": 4063744}
   ]
 }

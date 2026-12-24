@@ -664,6 +664,7 @@ func TestScriptsAndNoReplace(t *testing.T) {
 		"scripts/verify-archival-bundle.sh",
 		"scripts/check-platforms.sh",
 		"scripts/interop.sh",
+		"scripts/run-drills.sh",
 	}
 	for _, rel := range scripts {
 		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel)))
@@ -697,11 +698,32 @@ func TestScriptsAndNoReplace(t *testing.T) {
 		"release/module-graph.txt", "docs/operations.md",
 		"docs/fmea-verification-matrix.md", "docs/cross-platform.md",
 		"docs/tco-retention.md", "LICENSE", "THIRD_PARTY_NOTICES.md",
+		"AD-005-in-tree-shamir.md",
+		"2026-12-24-security-release-gate.md",
+		"2026-12-24-provenance-access.md",
+		"docs/release-gate/2026-12-24.md",
+		"2026-12-24-owner-signoff.md",
+		"2026-12-24-format-freeze.md",
+		"2026-12-24-two-member-recovery.md",
+		"2026-12-24-backup-restore.md",
+		"scripts/run-drills.sh",
 		"SHA256SUMS", "MANIFEST.json", "gzip -n", "--sort=name")
+	requireContains(t, "run-drills.sh", readFile(t, filepath.Join(root, "scripts", "run-drills.sh")),
+		"CGO_ENABLED=0", "PTY", "sanitized", "no passphrase or secret content",
+		"verify-archival-bundle.sh", "reference_v1.py", "selftest", "unlock")
 	verify := readFile(t, filepath.Join(root, "scripts", "verify-archival-bundle.sh"))
 	requireContains(t, "verify-archival-bundle.sh", verify,
 		"SHA256SUMS", "reference_v1.py", "build-info.json", "--strict",
-		"vector unlock", "rebuild", "SKIP")
+		"vector unlock", "rebuild", "SKIP",
+		"AD-005-in-tree-shamir.md",
+		"2026-12-24-security-release-gate.md",
+		"2026-12-24-provenance-access.md",
+		"docs/release-gate/2026-12-24.md",
+		"docs/release-gate/2026-12-24-owner-signoff.md",
+		"docs/release-gate/2026-12-24-format-freeze.md",
+		"docs/drills/2026-12-24-two-member-recovery.md",
+		"docs/drills/2026-12-24-backup-restore.md",
+		"scripts/run-drills.sh")
 	gomod := readFile(t, filepath.Join(root, "go.mod"))
 	if strings.Contains(gomod, "\nreplace") || strings.HasPrefix(gomod, "replace") {
 		t.Error("go.mod contains replace directive")
@@ -743,7 +765,11 @@ func TestOperationsAndTCODocs(t *testing.T) {
 		"recorded 3/3 selftest",
 		"Never delete the last verified old-generation pair",
 		"Two completed new files are a valid threshold pair",
-		"not yet recorded as run",
+		"Scripted PASS 2026-12-24",
+		"Real human non-technical drill remains pending",
+		"docs/drills/2026-12-24-backup-restore.md",
+		"docs/drills/2026-12-24-two-member-recovery.md",
+		"docs/release-gate/2026-12-24.md",
 	)
 	tco := readFile(t, filepath.Join(root, "docs", "tco-retention.md"))
 	requireContains(t, "docs/tco-retention.md", tco,
@@ -778,7 +804,66 @@ func TestOperationsAndTCODocs(t *testing.T) {
 		"Go 1.27.5",
 		"No runtime network",
 		"tagx:ignore",
+		"Q-003 open",
+		"govulncheck@v1.11.0",
 	)
+}
+
+func TestTicket8ReviewsDrillsSignoffAndGate(t *testing.T) {
+	root := repoRoot(t)
+	sec := readFile(t, filepath.Join(root, "docs", "architecture", "family-recovery-vault", "reviews", "2026-12-24-security-release-gate.md"))
+	requireContains(t, "security release gate review", sec,
+		"PASS", "0 Blockers", "constant-time", "KAT", "zeroization", "publication rollback", "2026-12-24")
+	prov := readFile(t, filepath.Join(root, "docs", "architecture", "family-recovery-vault", "reviews", "2026-12-24-provenance-access.md"))
+	requireContains(t, "provenance access review", prov,
+		"PASS", "spec-derived", "no HashiCorp", "AD-005", "2026-12-24")
+	ad005 := readFile(t, filepath.Join(root, "docs", "architecture", "family-recovery-vault", "decisions", "AD-005-in-tree-shamir.md"))
+	requireContains(t, "AD-005", ad005, "status: accepted", "in-tree", "GF(256)", "2026-12-24")
+	freeze := readFile(t, filepath.Join(root, "docs", "release-gate", "2026-12-24-format-freeze.md"))
+	requireContains(t, "format freeze", freeze,
+		"FF-01", "FF-07", "Format-freeze gate determination", "APPROVED",
+		"Q-003", "NOT approved", "non-Linux", "human")
+	signoff := readFile(t, filepath.Join(root, "docs", "release-gate", "2026-12-24-owner-signoff.md"))
+	requireContains(t, "owner signoff", signoff,
+		"Q-001", "ASM-05", "ASM-01", "1,048,576", "512 bytes",
+		"no human signature is fabricated", "Q-003", "NOT approved")
+	gate := readFile(t, filepath.Join(root, "docs", "release-gate", "2026-12-24.md"))
+	requireContains(t, "release gate", gate,
+		"Acceptance criteria", "| 1 |", "| 2 |", "| 3 |", "| 4 |", "| 5 |", "| 6 |",
+		"PASS", "GATED", "Format freeze: APPROVED", "Release / public distribution: GATED",
+		"Q-003", "ASM-02", "non-Linux", "human non-technical",
+		"2026-12-24-security-release-gate.md",
+		"2026-12-24-provenance-access.md",
+		"2026-12-24-two-member-recovery.md",
+		"2026-12-24-backup-restore.md",
+		"2026-12-24-owner-signoff.md",
+		"2026-12-24-format-freeze.md")
+	for _, rel := range []string{
+		"docs/drills/2026-12-24-two-member-recovery.md",
+		"docs/drills/2026-12-24-backup-restore.md",
+	} {
+		drill := readFile(t, filepath.Join(root, filepath.FromSlash(rel)))
+		requireContains(t, rel, drill,
+			"PASS", "no passphrase or secret content", "2026-12-24",
+			"scripted", "SHA-256")
+		// Drill records must never contain test passphrase strings.
+		if strings.Contains(strings.ToLower(drill), "correct horse") {
+			t.Errorf("%s contains passphrase content", rel)
+		}
+	}
+	// CI has a pinned govulncheck gate and Python for the fail-closed differential test.
+	ci := readFile(t, filepath.Join(root, ".github", "workflows", "ci.yml"))
+	requireContains(t, ".github/workflows/ci.yml", ci,
+		"govulncheck@v1.11.0", "govulncheck\" ./...",
+		"actions/setup-python@v5")
+	// Register updates: retired items and new evidence.
+	unc := readFile(t, filepath.Join(root, "docs", "architecture", "family-recovery-vault", "registers", "uncertainty.md"))
+	requireContains(t, "uncertainty register", unc,
+		"| Q-001 |", "| ASM-05 |", "| ASM-01 |", "| Q-004 |",
+		"Ticket #8 release-gate evidence update", "Q-003", "ASM-02")
+	ev := readFile(t, filepath.Join(root, "docs", "architecture", "family-recovery-vault", "registers", "evidence.jsonl"))
+	requireContains(t, "evidence register", ev,
+		"EVD-39", "EVD-40", "EVD-41", "EVD-42", "EVD-43", "EVD-44", "EVD-45")
 }
 
 func TestArchivalBundle(t *testing.T) {
@@ -846,6 +931,14 @@ func TestArchivalBundle(t *testing.T) {
 		"docs/fmea-verification-matrix.md", "docs/cross-platform.md",
 		"docs/operations.md", "docs/release.md", "docs/licensing.md",
 		"docs/tco-retention.md", "docs/release-provenance.md", "docs/benchmarks.md",
+		"docs/architecture/family-recovery-vault/decisions/AD-005-in-tree-shamir.md",
+		"docs/architecture/family-recovery-vault/reviews/2026-12-24-security-release-gate.md",
+		"docs/architecture/family-recovery-vault/reviews/2026-12-24-provenance-access.md",
+		"docs/release-gate/2026-12-24.md",
+		"docs/release-gate/2026-12-24-owner-signoff.md",
+		"docs/release-gate/2026-12-24-format-freeze.md",
+		"docs/drills/2026-12-24-two-member-recovery.md",
+		"docs/drills/2026-12-24-backup-restore.md",
 		"tools/reference_v1.py",
 		"testdata/frozen-v1/artifact1.json", "testdata/frozen-v1/artifact2.json",
 		"testdata/frozen-v1/artifact3.json",
@@ -864,7 +957,7 @@ func TestArchivalBundle(t *testing.T) {
 		"release/SBOM.json", "release/module-graph.txt",
 		"release/build-info.json", "release/SHA256SUMS",
 		"scripts/build-release.sh", "scripts/verify-archival-bundle.sh",
-		"scripts/verify-supply-chain.sh",
+		"scripts/verify-supply-chain.sh", "scripts/run-drills.sh",
 	}
 	for _, rel := range required {
 		data, ok := files[rel]

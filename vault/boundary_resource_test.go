@@ -18,6 +18,7 @@ import (
 )
 
 const oneMiBArtifactTargetBytes = 3 << 19 // 1.5 MiB TGT-04 target
+const oneMiBArtifactExactBytes = 1398436  // exact canonical 1 MiB secret artifact size
 
 func oneMiBPattern() []byte {
 	b := make([]byte, MaxSecretBytes)
@@ -61,6 +62,9 @@ func TestMaxSecretBoundaryEndToEndRealScrypt(t *testing.T) {
 	t.Logf("1 MiB artifact sizes: %d, %d, %d bytes", len(arts[0]), len(arts[1]), len(arts[2]))
 	var parsed [3]Artifact
 	for i := range arts {
+		if len(arts[i]) != oneMiBArtifactExactBytes {
+			t.Fatalf("artifact %d size %d, want exact %d bytes", i+1, len(arts[i]), oneMiBArtifactExactBytes)
+		}
 		if len(arts[i]) > oneMiBArtifactTargetBytes {
 			t.Fatalf("artifact %d size %d exceeds 1.5 MiB target", i+1, len(arts[i]))
 		}
@@ -125,6 +129,9 @@ func TestMaxSecretBoundaryEndToEndRealScrypt(t *testing.T) {
 		}
 	}
 	for i := range rotated {
+		if len(rotated[i]) != oneMiBArtifactExactBytes {
+			t.Fatalf("rotated artifact %d size %d, want exact %d bytes", i+1, len(rotated[i]), oneMiBArtifactExactBytes)
+		}
 		if len(rotated[i]) > oneMiBArtifactTargetBytes || len(rotated[i]) > MaxArtifactBytes {
 			t.Fatalf("rotated artifact %d size %d out of bounds", i+1, len(rotated[i]))
 		}

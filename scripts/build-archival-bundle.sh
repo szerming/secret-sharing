@@ -44,6 +44,15 @@ for f in LICENSE THIRD_PARTY_NOTICES.md GLOSSARY.md go.mod go.sum \
   docs/operations.md docs/release.md docs/licensing.md \
   docs/tco-retention.md docs/release-provenance.md docs/benchmarks.md \
   docs/test-plan.md tools/reference_v1.py \
+  docs/architecture/family-recovery-vault/decisions/AD-005-in-tree-shamir.md \
+  docs/architecture/family-recovery-vault/reviews/2026-12-24-security-release-gate.md \
+  docs/architecture/family-recovery-vault/reviews/2026-12-24-provenance-access.md \
+  docs/release-gate/2026-12-24.md \
+  docs/release-gate/2026-12-24-owner-signoff.md \
+  docs/release-gate/2026-12-24-format-freeze.md \
+  docs/drills/2026-12-24-two-member-recovery.md \
+  docs/drills/2026-12-24-backup-restore.md \
+  scripts/run-drills.sh \
   release/SBOM.json release/module-graph.txt release/build-info.json \
   release/SHA256SUMS scripts/verify-archival-bundle.sh \
   scripts/build-release.sh scripts/verify-supply-chain.sh; do
@@ -82,13 +91,21 @@ for f in LICENSE THIRD_PARTY_NOTICES.md GLOSSARY.md go.mod go.sum \
   docs/test-plan.md \
   docs/architecture/family-recovery-vault/01-drivers.md \
   docs/architecture/family-recovery-vault/03-stack.md \
+  docs/architecture/family-recovery-vault/decisions/AD-005-in-tree-shamir.md \
   docs/architecture/family-recovery-vault/decisions/AD-009-project-licence.md \
+  docs/architecture/family-recovery-vault/reviews/2026-12-24-security-release-gate.md \
+  docs/architecture/family-recovery-vault/reviews/2026-12-24-provenance-access.md \
   docs/architecture/family-recovery-vault/registers/uncertainty.md \
   docs/architecture/family-recovery-vault/registers/evidence.jsonl \
+  docs/release-gate/2026-12-24.md \
+  docs/release-gate/2026-12-24-owner-signoff.md \
+  docs/release-gate/2026-12-24-format-freeze.md \
+  docs/drills/2026-12-24-two-member-recovery.md \
+  docs/drills/2026-12-24-backup-restore.md \
   tools/reference_v1.py \
   scripts/build-release.sh scripts/verify-supply-chain.sh \
   scripts/build-archival-bundle.sh scripts/verify-archival-bundle.sh \
-  scripts/check-platforms.sh scripts/interop.sh; do
+  scripts/check-platforms.sh scripts/interop.sh scripts/run-drills.sh; do
   if [[ -f "$ROOT/$f" ]]; then
     copy_file "$f"
   fi
@@ -136,6 +153,12 @@ years after the original build, without any online service.
 - Licence/notices: `LICENSE`, `THIRD_PARTY_NOTICES.md`, `docs/licensing.md`.
 - Operator SOP and residuals: `docs/operations.md`,
   `docs/fmea-verification-matrix.md`, `docs/cross-platform.md`.
+- Independent security and provenance/access review records, and the in-tree
+  Shamir decision: `docs/architecture/family-recovery-vault/reviews/`,
+  `docs/architecture/family-recovery-vault/decisions/AD-005-in-tree-shamir.md`.
+- Release gate, owner sign-off, format-freeze decision, and sanitized drill
+  records: `docs/release-gate/`, `docs/drills/`; reproducible scripted drills:
+  `scripts/run-drills.sh`.
 - TCO and successor retention: `docs/tco-retention.md`; design rationale:
   `docs/architecture/family-recovery-vault/{01-drivers,03-stack}.md`,
   decisions/registers.
@@ -186,9 +209,13 @@ artifacts or production secrets in this bundle or its verification.
 
 ## Status
 
-Generated 2026-12-24 from the ticket #7 working tree. No operational drill
-(backup/restore, timed recovery, partial/fork, OOM-kill) or public distribution
-is claimed by this bundle; see `docs/operations.md` and `docs/release.md`.
+Generated 2026-12-24 from the ticket #8 release-gate working tree. The two
+scripted release-gate drills (two-member recovery SOP walkthrough and backup
+restore with simulated loss/corruption), independent review records, owner
+sign-off, format-freeze decision, and release-gate record are included. Public
+distribution, non-Linux runtime/CI evidence, and actual human non-technical
+usability remain gated as recorded in `docs/release-gate/2026-12-24.md`; see
+`docs/operations.md` and `docs/release.md`.
 EOF
 
 cat >"$STAGE/MANIFEST.json" <<EOF
@@ -214,6 +241,18 @@ cat >"$STAGE/MANIFEST.json" <<EOF
     ".git, .agents, caches, local build outputs"
   ],
   "verification": "scripts/verify-archival-bundle.sh verifies SHA256SUMS, required members, manifests, reference selftest, frozen vector unlock (with Python cryptography), and source rebuild hash (with Go 1.27.5 + module cache)",
+  "review_records": [
+    "docs/architecture/family-recovery-vault/reviews/2026-12-24-security-release-gate.md",
+    "docs/architecture/family-recovery-vault/reviews/2026-12-24-provenance-access.md",
+    "docs/architecture/family-recovery-vault/decisions/AD-005-in-tree-shamir.md"
+  ],
+  "release_gate_records": [
+    "docs/release-gate/2026-12-24.md",
+    "docs/release-gate/2026-12-24-owner-signoff.md",
+    "docs/release-gate/2026-12-24-format-freeze.md",
+    "docs/drills/2026-12-24-two-member-recovery.md",
+    "docs/drills/2026-12-24-backup-restore.md"
+  ],
   "normative_docs": [
     "docs/go-implementation-spec.md",
     "GLOSSARY.md",

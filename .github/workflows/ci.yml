@@ -19,6 +19,11 @@ jobs:
           cache: true
       - name: Verify pinned modules
         run: go mod verify
+      - name: Vulnerability scan (pinned govulncheck v1.11.0)
+        run: |
+          GOBIN="$RUNNER_TEMP/gobin" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          "$RUNNER_TEMP/gobin/govulncheck" -version
+          "$RUNNER_TEMP/gobin/govulncheck" ./...
       - name: Build and test-compile linux/amd64, darwin/arm64, windows/amd64
         run: scripts/check-platforms.sh --no-tests
       - name: Interoperability harness (fixtures, CLI PTY, Python reference when available)
@@ -43,6 +48,9 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Verify modules
         run: go mod verify
         shell: bash

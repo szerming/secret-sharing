@@ -3,7 +3,11 @@
 **Status:** Q-002 project licence selected (2026-12-24). Public redistribution
 remains gated on the notice/source-compliance check below; private, source-built
 family use does not require that public-release sign-off. This record does not
-claim that a public release has been made.
+claim that a public release has been made. Ticket #8
+(`docs/release-gate/2026-12-24.md`) confirms **Q-003 remains open and public
+distribution is NOT approved**; the independent provenance/access review
+confirmed no third-party/vendor source or licence conflict in the in-tree
+Shamir implementation.
 
 ## Q-002 decision — project licence
 

@@ -1,12 +1,18 @@
 # Family Recovery Vault — Operator SOP, Runbooks, and Accepted Residuals
 
-**Status:** Full operator SOP updated under ticket #7 (2026-12-24). It covers
-custody/backup, recovery and rotation ceremonies, partial-publication/fork
-cleanup, role reassignment, platform/filesystem rules, loss limits, the
-owner/cadence/leading-indicator matrix, archival bundle maintenance, and all
-accepted FMEA residuals. Normative requirements remain in
+**Status:** Full operator SOP updated under ticket #7 (2026-12-24) and ticket #8
+release-gate evidence (2026-12-24): independent security/provenance review
+records, scripted recovery/restore drills, owner sign-off, format-freeze
+decision, and the release-gate record are in `docs/release-gate/`,
+`docs/drills/`, and `docs/architecture/family-recovery-vault/reviews/`. It
+covers custody/backup, recovery and rotation ceremonies,
+partial-publication/fork cleanup, role reassignment, platform/filesystem rules,
+loss limits, the owner/cadence/leading-indicator matrix, archival bundle
+maintenance, and all accepted FMEA residuals. Normative requirements remain in
 `docs/go-implementation-spec.md` §13; test evidence is mapped in
-`docs/fmea-verification-matrix.md`.
+`docs/fmea-verification-matrix.md`. Public distribution remains **NOT
+approved** (Q-003 open; non-Linux runtime/CI/manual and human-usability gates
+open — see `docs/release-gate/2026-12-24.md`).
 
 ## Evidence status — what was and was not run
 
@@ -14,10 +20,29 @@ accepted FMEA residuals. Normative requirements remain in
 
 - `go mod verify`, `go vet ./...`, `CGO_ENABLED=0 go test ./... -count=1 -timeout 480s`,
   `govulncheck ./...` (`govulncheck@v1.11.0`, "No vulnerabilities found", DB
-  updated 2026-12-16), release builds/checksums for linux/amd64, darwin/arm64,
-  windows/amd64, archival exit bundle build + verification. Details are in
-  `docs/implementation-notes.md`, `docs/release-provenance.md`, and
-  `docs/release.md`.
+  updated 2026-12-16; pinned CI step added but CI run not observed), release
+  builds/checksums for linux/amd64, darwin/arm64, windows/amd64, archival exit
+  bundle build + strict verification. Details are in
+  `docs/implementation-notes.md`, `docs/release-provenance.md`,
+  `docs/release.md`, and `docs/release-gate/2026-12-24.md`.
+- Independent fresh-context security and provenance/access reviews (AI
+  reviewers, 0 blockers; no human signature) on 2026-12-24; review records
+  stored in the archival bundle:
+  `docs/architecture/family-recovery-vault/reviews/2026-12-24-security-release-gate.md`,
+  `docs/architecture/family-recovery-vault/reviews/2026-12-24-provenance-access.md`.
+- **Scripted** two-member recovery SOP walkthrough and **scripted** backup
+  restore drill with simulated loss/corruption executed through PTY real CLI
+  operations via `scripts/run-drills.sh` on 2026-12-24 — both **PASS**, no
+  passphrase/secret content recorded. See
+  `docs/drills/2026-12-24-two-member-recovery.md` and
+  `docs/drills/2026-12-24-backup-restore.md`. The recovery drill used scripted
+  implementation-session roles, **not** real human non-technical participants;
+  a real human usability drill remains pending.
+- Delegated project-owner sign-off (Q-001/ASM-05 limits, ASM-01 no-TS-vault
+  assumption, format-freeze conditions) and v1 format-freeze approval recorded
+  2026-12-24 in `docs/release-gate/2026-12-24-owner-signoff.md` and
+  `docs/release-gate/2026-12-24-format-freeze.md` (no fabricated human
+  signature; format freeze distinct from public-distribution gate).
 - `docs/benchmarks.md` records reference-host Go benchmarks and a 512 MiB
   swap-disabled cgroup-envelope run from ticket #5 (actual measured values, not
   repeated here).
@@ -26,19 +51,22 @@ accepted FMEA residuals. Normative requirements remain in
 
 **NOT executed / still pending (do not claim these as run):**
 
-- No backed-up-artifact restore drill, timed two-member recovery drill,
-  synthetic partial-publication/fork drill, or actual OS OOM-kill drill has
-  been performed yet. The drill procedures below are requirements/runbooks,
-  not evidence of a completed drill.
+- No **real human** non-technical two-member usability drill has been
+  performed (only the scripted SOP walkthrough above); no synthetic
+  partial-publication/fork drill and no actual OS OOM-kill drill has been
+  performed yet. The drill procedures below are runbooks; only the two scripted
+  2026-12-24 drills above are claimed as executed.
 - No macOS or Windows runtime test, interactive console prompt test, or the
   six ordered cross-OS CI artifact pairs was executed on this Linux host; see
   `docs/cross-platform.md` (CI/manual-gated).
 - No physical distinct oldest-member device benchmark was specified/run;
   `ASM-02`/`RSK-02` remain tracked (reference-host 512 MiB envelope evidence
   only).
-- No CI workflow run is claimed by local ticket #7 evidence.
+- No CI workflow run is claimed by local ticket #7/#8 evidence (CI govulncheck
+  step and cross-platform jobs are configured; local vuln scan is point-in-time
+  DB 2026-12-16; monthly advisory cadence remains scheduled).
 - No public distribution has been made; Q-003 remains an open gate per
-  `docs/licensing.md`.
+  `docs/licensing.md` (public distribution NOT approved).
 
 ## 1. Roles, custody, and decision rights
 
@@ -159,6 +187,14 @@ artifact fields.
    systems.
 6. Run this ceremony at least annually and after any change of member or
    device; record date/participants/result without passphrases or secret.
+
+**Drill evidence status:** a scripted SOP walkthrough was executed 2026-12-24
+(real CLI via Linux PTY, one rehearsal selftest 3/3, timed two-member unlock
+0.557 s ≤900 s, 2/2 first-attempt, 0 retries/interventions, exact 64-byte
+secret; no passphrase/secret content recorded). Roles were scripted
+implementation-session roles, not real human non-technical participants; a real
+human timed drill remains pending. See
+`docs/drills/2026-12-24-two-member-recovery.md`.
 
 ## 5. Selftest and partial-publication / fork cleanup runbook
 
@@ -295,6 +331,15 @@ unrecoverable (QAS-FAULT-08).
 refresh backups after rotations; periodically check media readability; keep the
 archival bundle copy check on the same semiannual/archival cycle.
 
+**Drill evidence status:** a scripted backup/restore drill with simulated loss
+of two live artifacts and a corrupted decoy was executed 2026-12-24 (real CLI
+via Linux PTY; 2/2 separated backups restored, restored hashes/mode checked,
+selftest 3/3 pass, controlled unlock exact 64-byte secret, corrupted decoy
+rejected, archival bundle/vector readability PASS, elapsed 6.803 s ≤1800 s RTO,
+no passphrase/secret content recorded). Scripted roles, not a real human
+custodian drill; periodic human drills remain scheduled. See
+`docs/drills/2026-12-24-backup-restore.md`.
+
 ## 9. Loss limits, failure diagnosis, and accepted residual anchors
 
 - Losing any two artifacts, or any two passphrases, makes the vault
@@ -369,8 +414,15 @@ Mitigation: separate redundant backups per member (≥2 copies, separated
 media/accounts); semiannual backup/restore drills and at least annual recovery
 drills using `selftest` 3/3 and a controlled unlock; AEAD detects corruption
 but cannot repair it. Losing any two artifacts or two passphrases is
-unrecoverable. **Status:** drills are not yet recorded as run (see evidence
-status and §8); tracked by project operations. Owner Project owner with
+unrecoverable. **Status:** scripted backup/restore drill (simulated loss +
+corrupted decoy, 2/2 backups restored, 3/3 selftest, exact controlled unlock,
+6.803 s ≤1800 s RTO) and scripted two-member recovery drill (one neutral
+rehearsal 3/3 selftest, timed unlock 0.557 s ≤900 s, 0 retries, 0
+interventions) were recorded run 2026-12-24 (see
+`docs/drills/2026-12-24-backup-restore.md`,
+`docs/drills/2026-12-24-two-member-recovery.md`); the recovery drill used
+scripted roles, so a real human non-technical drill and periodic custodian
+drills remain pending operational cadence. Owner Project owner with
 Backup/storage custodian.
 
 <a id="fm-28"></a>
@@ -465,18 +517,20 @@ v2 suite; do not lower v1 KDF parameters per artifact.
 
 ## 11. Owner, cadence, and leading-indicator matrix
 
-**Status of drills/cadence items:** these are required operational activities;
-none of the drill rows below is claimed as executed by ticket #7. Use this
-matrix to schedule and record future evidence (date/participants/result only;
-never passphrases or secret content).
+**Status of drills/cadence items:** these are required operational activities.
+Only the two **scripted** 2026-12-24 release-gate drills (backup/restore and
+two-member recovery SOP walkthrough) are claimed as executed; all other drill
+and scheduled-cadence rows remain unrun/pending. Use this matrix to schedule and
+record future evidence (date/participants/result only; never passphrases or
+secret content).
 
 | Activity | Owner | Cadence | Requirement / pass criterion | Leading indicator & threshold | Trigger / action | Evidence status |
 | --- | --- | --- | --- | --- | --- | --- |
-| Security advisory, OWASP/Unicode, evidence-expiry check | Maintainer | Monthly | Review Go/x-module advisories, OWASP/Unicode guidance, evidence expiry; triage ≤30 days; patch/rebuild ≤30 days for relevant high-severity fix | Any unpatched high-severity advisory >30 days; evidence expiry reached | Patch/rebuild/release or reopen REV-2/REV-3; update evidence register | Point-in-time govulncheck run 2026-12-24 only; ongoing cadence not recorded |
-| `selftest` + backup/restore drill | Backup/storage custodian with Project owner | Semiannual (and after device/custody change) | Restore 2/2 member backups from separated media ≤30 min (RTO) / latest verified copy (RPO); `selftest` 3/3 pass; controlled unlock exact secret | Any pair failure, restore failure, RTO >30 min, or missing backup copy | Remediate before next rotation; re-brief; replace bad media | **Not yet run** (procedure §8) |
-| Recovery ceremony / timed two-member drill | Project owner with Ceremony operator | At least annual (and after member/device change) | Two members recover exact secret ≤15 min after ≤1 rehearsal; 0 facilitator interventions | First-attempt unlock failures/retry count >1 or any facilitator intervention (RSK-01); passphrase guidance not acknowledged | Re-brief members; improve SOP/training; record no passphrase content | **Not yet run** (procedure §4) |
-| Synthetic partial-set/fork drill | Maintainer with Ceremony operator | Semiannual | Simulate missing third file, two-file partial unlock, and mixed sibling fork; runbook steps and selftest reject/confirm as specified | Any missing 3/3 rotation confirmation or any drill failure (threshold 1, RSK-05) | Review runbook/rotation procedure before next rotation | **Not yet run** (unit/CLI semantics tests exist; procedure §5) |
-| Custody confirmation, handover, archival bundle review | Project owner with Backup/storage custodian and Maintainer | Annual (and each REV trigger) | All three member roles confirm custody of artifact + ≥2 copies + passphrase access; maintainer succession/handover reviewed; archival bundle verified/restored copies checked | No successor identified at annual review, custody confirmation missing, or archive verification failure (RSK-06) | Recruit/train successor; fix/reissue archival bundle; update retention copies | **Not yet run** (bundle verify locally run 2026-12-24; annual review pending) |
+| Security advisory, OWASP/Unicode, evidence-expiry check | Maintainer | Monthly | Review Go/x-module advisories, OWASP/Unicode guidance, evidence expiry; triage ≤30 days; patch/rebuild ≤30 days for relevant high-severity fix | Any unpatched high-severity advisory >30 days; evidence expiry reached | Patch/rebuild/release or reopen REV-2/REV-3; update evidence register | Point-in-time govulncheck run 2026-12-24 (`No vulnerabilities found`, DB 2026-12-16); pinned CI govulncheck step added but CI run not observed; ongoing monthly cadence not recorded |
+| `selftest` + backup/restore drill | Backup/storage custodian with Project owner | Semiannual (and after device/custody change) | Restore 2/2 member backups from separated media ≤30 min (RTO) / latest verified copy (RPO); `selftest` 3/3 pass; controlled unlock exact secret | Any pair failure, restore failure, RTO >30 min, or missing backup copy | Remediate before next rotation; re-brief; replace bad media | **Scripted PASS 2026-12-24** (`docs/drills/2026-12-24-backup-restore.md`: 2/2 backups, 3/3 selftest, exact unlock, corrupted decoy rejected, 6.803 s ≤1800 s RTO, bundle/vector readability PASS); periodic human custodian drill remains scheduled pending |
+| Recovery ceremony / timed two-member drill | Project owner with Ceremony operator | At least annual (and after member/device change) | Two members recover exact secret ≤15 min after ≤1 rehearsal; 0 facilitator interventions | First-attempt unlock failures/retry count >1 or any facilitator intervention (RSK-01); passphrase guidance not acknowledged | Re-brief members; improve SOP/training; record no passphrase content | **Scripted SOP walkthrough PASS 2026-12-24** (`docs/drills/2026-12-24-two-member-recovery.md`: 0.557 s, 2/2 first-attempt, 0 retries, 0 interventions, exact secret hash/length only). **Real human non-technical drill remains pending** (documented limitation/distribution gate) |
+| Synthetic partial-set/fork drill | Maintainer with Ceremony operator | Semiannual | Simulate missing third file, two-file partial unlock, and mixed sibling fork; runbook steps and selftest reject/confirm as specified | Any missing 3/3 rotation confirmation or any drill failure (threshold 1, RSK-05) | Review runbook/rotation procedure before next rotation | **Not yet run** as operational drill (unit/CLI semantics tests cover; procedure §5; scheduled cadence open) |
+| Custody confirmation, handover, archival bundle review | Project owner with Backup/storage custodian and Maintainer | Annual (and each REV trigger) | All three member roles confirm custody of artifact + ≥2 copies + passphrase access; maintainer succession/handover reviewed; archival bundle verified/restored copies checked | No successor identified at annual review, custody confirmation missing, or archive verification failure (RSK-06) | Recruit/train successor; fix/reissue archival bundle; update retention copies | **Not yet run** as annual human review (bundle verify locally run strict 2026-12-24 with review/AD-005/gate records; annual custody/handover review pending) |
 | Docs/advisory audit for rotation-is-not-revocation | Project owner | Quarterly | All support/release/SOP/CLI advisory statements consistently say rotation is not revocation and compromised secret requires new vault | Any missing or contradictory non-revocation statement (threshold 0, RSK-03) | Fix docs/help immediately; record audit | **Not yet run** as scheduled audit; ticket #7 docs updated |
 | Rotation 3/3 selftest record | Maintainer / Ceremony operator | Every rotation | All three new files exist, `selftest` reports 3/3 pass, custody inventory of three files recorded before retiring old copies | Any rotation lacking recorded 3/3 selftest or missing third file inventory (threshold 1, RSK-05) | Complete verification before cleanup/distribution; use §5/§6 | **Not yet run** for any production rotation |
 | Evidence/decision review | Project owner with role owners | Dates in `registers/uncertainty.md` (review 2027-06-30; monthly/expiry dates) | Review assumptions, questions, risks, revisit triggers (REV-1..REV-9) | Any expired evidence or triggered REV condition | Reopen decision/register item; update reports | Monthly/expiry tracking open |
@@ -504,9 +558,12 @@ and at each REV trigger (`docs/architecture/family-recovery-vault/registers/unce
   (`docs/release.md`, Go 1.27.5 `CGO_ENABLED=0`), checksums/manifest
   (`release/build-info.json`, `release/SHA256SUMS`, internal `SHA256SUMS`,
   `MANIFEST.json`), `LICENSE`, `THIRD_PARTY_NOTICES.md`, this full SOP
-  (`docs/operations.md`), FMEA matrix `docs/fmea-verification-matrix.md`,
-  cross-platform docs `docs/cross-platform.md`, release/provenance docs, and
-  TCO/retention instructions `docs/tco-retention.md`.
+  (`docs/operations.md`), FMEA/QAS matrix `docs/fmea-verification-matrix.md`,
+  cross-platform docs `docs/cross-platform.md`, release/provenance docs,
+  TCO/retention instructions `docs/tco-retention.md`, independent
+  security/provenance review records + `AD-005`, and release-gate/owner-
+  sign-off/format-freeze/drill records under `docs/release-gate/` and
+  `docs/drills/` (required members of the rebuilt bundle).
 - **Build and verify:** `scripts/build-archival-bundle.sh` builds the
   deterministic archive + `.sha256`;
   `scripts/verify-archival-bundle.sh` checks outer hash, internal checksums,
@@ -547,15 +604,24 @@ assumptions, source/version retention steps, and successor instructions are in
 
 ## 14. Not yet executed / tracked elsewhere
 
-Explicitly **not** claimed as completed by tickets #4–#7:
+Explicitly **not** claimed as completed by tickets #4–#8:
 
-- backup/restore DR drill, timed two-member recovery drill, synthetic
-  partial-set/fork drill, actual OS OOM-kill drill, physical oldest-device
-  benchmark (reference-host constrained envelope only; `ASM-02`/`RSK-02`);
+- **Real human** non-technical two-member recovery/usability drill (the
+  2026-12-24 recovery drill is scripted — see
+  `docs/drills/2026-12-24-two-member-recovery.md`), synthetic partial-set/fork
+  drill, actual OS OOM-kill drill, physical oldest-device benchmark
+  (reference-host constrained envelope only; `ASM-02`/`RSK-02` open);
 - macOS/Windows runtime PTY/console tests and the six ordered cross-OS
   artifact pairs (CI/manual-gated; `docs/cross-platform.md`), and any CI run;
 - annual custody/handover/archival review, quarterly non-revocation audit, and
   ongoing monthly advisory cadence (scheduled future operations, not run);
-- public distribution/Q-003 approval (private source-built family use only);
+- public distribution/Q-003 approval (private source-built family use only;
+  Q-003 open, public distribution NOT approved);
 - full independent reimplementation (the Python reference reader is exercised
   by frozen-vector verification; 8–40 h exit effort remains an estimate).
+
+Completed and recorded by ticket #8 (2026-12-24): independent security and
+provenance/access reviews (0 blockers), scripted recovery + backup/restore
+drills, delegated owner sign-off, v1 format freeze, FMEA/QAS matrix update,
+release-gate record, and rebuilt archival bundle with review/gate/drill records
+(see `docs/release-gate/2026-12-24.md`).

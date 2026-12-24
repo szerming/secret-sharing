@@ -87,8 +87,8 @@ correctness. Any KAT/differential mismatch fails the kill criterion.
 
 ## Verification status
 
-- **Completed:** Normative fixed-x GF(256) algorithm and independent Python reference/KATs (`tools/reference_v1.py`, `docs/test-vectors.md`); GF/Shamir selftest and sample artifacts verified; rejected vendor licence evidence (`EVD-09`–`EVD-11`).
-- **Pending (release gate):** Go implementation written from §4.4/KATs (not copied from vendor source), provenance/access review (Q-004), 1,000-vector differential/fuzz tests, constant-time arithmetic security sign-off. AD-005 is conditional on these before v1 release; no Go Shamir implementation exists yet. Owner: Maintainer/Security reviewer.
+- **Completed (2026-12-24):** Normative fixed-x GF(256) algorithm and independent Python reference/KATs (`tools/reference_v1.py`, `docs/test-vectors.md`); Go implementation in `vault/shamir.go` written from the spec/vectors with branch-free masked `gfMul`/fixed-exponentiation `gfInv`; GF KATs, fixed-coefficient split vectors, all three pairs, known DEKs, malformed/duplicate/zero-x/index-mismatch tests, fuzz target, and 1,000-vector differential test (fail-closed if Python is absent) pass; independent security review confirms constant-time arithmetic/no secret-indexed tables/threshold-2 algebra (`reviews/2026-12-24-security-release-gate.md`, PASS 0 blockers); independent provenance/access review confirms spec-derived project code with no HashiCorp/MPL/BUSL source or dependency (`reviews/2026-12-24-provenance-access.md`, PASS; Q-004 retired); both reviews and this ADR are included in the rebuilt archival bundle and required by the bundle builder/verifier/releasecheck; format freeze approved 2026-12-24 (`docs/release-gate/2026-12-24-format-freeze.md`).
+- **Open (distribution gate):** non-Linux runtime/CI/manual and Q-003 public-distribution gates remain open in `docs/release-gate/2026-12-24.md`; any Shamir change requires REV-3 regression/provenance/security review.
 
 ## Kill criterion
 

@@ -77,6 +77,9 @@ func unwrapShareNormWithOpen(a Artifact, passNorm []byte, derive kdfFunc, open f
 	defer zeroBytes(shareAAD)
 	share, err := open(key, a.MemberShare.Nonce[:], a.MemberShare.Wrapped[:], shareAAD)
 	if err != nil {
+		// Defensive: a custom/injected open hook could return partial output
+		// alongside an error; never leave such a buffer unzeroed.
+		zeroBytes(share)
 		return nil, ErrAuthentication
 	}
 	return share, nil
@@ -99,6 +102,9 @@ func combineAndDecryptWithOpen(a1 Artifact, share1 []byte, a2 Artifact, share2 [
 	defer zeroBytes(payloadAAD)
 	pt, err := open(dek, a1.Payload.Nonce[:], a1.Payload.Ciphertext, payloadAAD)
 	if err != nil {
+		// Defensive: a custom/injected open hook could return partial output
+		// alongside an error; never leave such a buffer unzeroed.
+		zeroBytes(pt)
 		return nil, ErrAuthentication
 	}
 	if len(pt) < 1 || len(pt) > MaxSecretBytes {
@@ -137,29 +143,30 @@ func unlockWithHooks(artifacts [2][]byte, passphrases [2][]byte, derive kdfFunc,
 	}
 
 	var norm [2][]byte
+	var shares [2][]byte
 	defer func() {
 		zeroBytes(norm[0])
 		zeroBytes(norm[1])
+		zeroBytes(shares[0])
+		zeroBytes(shares[1])
 	}()
+	// Normalize and unwrap each member sequentially so error precedence matches
+	// UnlockWithPrompter (a policy error on member 2 is not surfaced before a
+	// member-1 authentication failure).
+	arts := [2]Artifact{a, b}
 	for i := 0; i < 2; i++ {
 		n, err := NormalizePassphrase(p[i], false)
 		if err != nil {
 			return nil, err
 		}
 		norm[i] = n
+		share, err := unwrapShareNormWithOpen(arts[i], norm[i], derive, h.open)
+		if err != nil {
+			return nil, err
+		}
+		shares[i] = share
 	}
-
-	share1, err := unwrapShareNormWithOpen(a, norm[0], derive, h.open)
-	if err != nil {
-		return nil, err
-	}
-	defer zeroBytes(share1)
-	share2, err := unwrapShareNormWithOpen(b, norm[1], derive, h.open)
-	if err != nil {
-		return nil, err
-	}
-	defer zeroBytes(share2)
-	return combineAndDecryptWithOpen(a, share1, b, share2, h.open)
+	return combineAndDecryptWithOpen(a, shares[0], b, shares[1], h.open)
 }
 
 // UnlockWithPrompter performs the full unlock contract: strict structural
@@ -225,6 +232,7 @@ func unlockWithPrompterHooks(artifacts [2][]byte, ask func(memberIndex, attempt 
 				got = share
 				break
 			}
+			zeroBytes(share)
 			if errors.Is(unwrapErr, ErrAuthentication) {
 				if attempt == 3 {
 					return nil, ErrAuthentication

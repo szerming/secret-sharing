@@ -840,9 +840,11 @@ is claimed as locally run.
     `publish_windows_test.go` (NTFS hardlink identity, no-clobber, rollback,
     unsupported hardlink fail-closed), `publish_darwin_test.go` (APFS/local
     hardlink identity/no-clobber/0600).
-  - `vault/shamir_test.go` Python lookup now accepts `python3` or `python` and
-    skips with an explicit message only if neither exists; lazy cryptography
-    import keeps 1,000-vector differential working on stdlib-only Python.
+  - `vault/shamir_test.go` Python lookup accepts `python3` or `python` and now
+    fails closed (`t.Fatal`, ticket #8) if neither exists instead of silently
+    skipping the 1,000-vector differential check; lazy cryptography import
+    keeps the differential working on stdlib-only Python. CI platform tests
+    run `actions/setup-python` so the differential runs on Linux/macOS/Windows.
 - **Docs:** new `docs/cross-platform.md`; updated `docs/operations.md` platform
   permissions/filesystems/hardlink notes and not-yet-executed status;
   `docs/fmea-verification-matrix.md` rows FM-11/FM-17/FM-19/FM-24/FM-35/FM-37
@@ -1104,9 +1106,13 @@ binaries not committed):
 
 ## Not run / limitations (honest status)
 
-- No backup/restore drill, timed two-member recovery drill, synthetic
-  partial-set/fork drill, actual OS OOM-kill drill, or custody/handover annual
-  review was run; `docs/operations.md` marks them not yet run.
+- At ticket #7 no backup/restore drill, timed two-member recovery drill,
+  synthetic partial-set/fork drill, actual OS OOM-kill drill, or custody/
+  handover annual review had been run. Ticket #8 (below) subsequently recorded
+  scripted two-member recovery and backup/restore drills; real human
+  non-technical usability, synthetic partial/fork, OOM-kill, annual review and
+  other scheduled cadences remain unrun as noted in ticket #8 and
+  `docs/release-gate/2026-12-24.md`.
 - No CI workflow run is claimed; govulncheck CI gate remains #8/#9.
   govulncheck result is point-in-time (DB 2026-12-16) and must be rechecked
   monthly/before release.
@@ -1119,3 +1125,199 @@ binaries not committed):
   and 130–424 person-hour TCO are planning ranges, not measured invoices.
 - Physical oldest-member device benchmark remains an empirical residual
   (`ASM-02`/`RSK-02`); no new KDF/format changes were made.
+
+---
+
+# Security, Provenance, Recovery-Drill Release Gate — Ticket #8
+
+**Date:** 2026-12-24. **Host:** Linux `amd64`, Go `1.27.5`, `CGO_ENABLED=0`.
+This section records the ticket #8 implementation, independent review records,
+drill executions, owner/format-freeze decision records, release-gate
+determination, and exact verification commands actually run on this host. No
+human signature, human non-technical usability drill, non-Linux runtime result,
+CI workflow run, or public distribution is claimed.
+
+## Scope implemented and review follow-ups
+
+- **Independent review records retained** (fresh-context AI reviewers,
+  read-only, no human signature, reviewed commit `fcf3dfc`):
+  - `docs/architecture/family-recovery-vault/reviews/2026-12-24-security-release-gate.md`
+    — PASS, 0 blockers in reviewed code/crypto scope.
+  - `docs/architecture/family-recovery-vault/reviews/2026-12-24-provenance-access.md`
+    — PASS, spec-derived in-tree Shamir with no HashiCorp/MPL/BUSL source or
+    dependency; required bundle inclusion of both reviews and `AD-005`.
+- **Non-blocking security review follow-ups addressed:**
+  - `vault/create.go` / `vault/unlock.go` / `vault/rotate.go`: defensive zeroing
+    of any non-nil buffer returned alongside an error by custom/injected
+    seal/open hooks (payload seal, share wrap seal, share open, payload open,
+    prompt retry paths). Added `TestHookReturnedBuffersZeroedOnError` covering
+    create payload/share seal errors, unlock share/payload open errors, rotate
+    old-share open and pre-write payload open errors; all returned buffers zero.
+  - `vault/unlock.go`: `Unlock` now normalizes/unwraps members sequentially so
+    policy/auth error precedence matches `UnlockWithPrompter`.
+  - `vault/shamir_test.go`: `TestShamirDifferential1000Vectors` fails closed
+    (`t.Fatal`) if neither `python3` nor `python` exists instead of skipping.
+    `.github/workflows/ci.yml` platform-tests matrix now runs
+    `actions/setup-python@v5` so Python is present on Linux/macOS/Windows CI.
+  - `vault/boundary_resource_test.go`: `TestMaxSecretBoundaryEndToEndRealScrypt`
+    now asserts exact `1,398,436`-byte artifacts (create and rotate) as well as
+    target/format/ciphertext bounds, aligning FMEA FM-26 evidence.
+  - `.github/workflows/ci.yml`: added pinned `govulncheck@v1.11.0` install/run
+    step (`golang.org/x/vuln/cmd/govulncheck@v1.11.0`) in `cross-check`;
+    local evidence remains `govulncheck@v1.11.0` "No vulnerabilities found."
+    (DB 2026-12-16 21:59:06 UTC); CI run not observed locally.
+  - Provenance review optional hygiene note: tracked
+    `tools/__pycache__/reference_v1.cpython-314.pyc` (project reference bytecode,
+    excluded from bundle) is documented as non-blocking in the release gate; no
+    source/licence/provenance impact.
+- **Archival bundle updated:** `scripts/build-archival-bundle.sh`,
+  `scripts/verify-archival-bundle.sh`, `internal/releasecheck/release_test.go`,
+  bundle `README.md`/`MANIFEST.json` now require/copy both review records,
+  `AD-005-in-tree-shamir.md`, `docs/release-gate/2026-12-24.md`,
+  `docs/release-gate/2026-12-24-owner-signoff.md`,
+  `docs/release-gate/2026-12-24-format-freeze.md`,
+  `docs/drills/2026-12-24-two-member-recovery.md`,
+  `docs/drills/2026-12-24-backup-restore.md`, and `scripts/run-drills.sh`
+  (60 required members; manifest `review_records` count 3,
+  `release_gate_records` count 5).
+- **Drills and reproducible harness:** added `scripts/run-drills.sh` (real CLI
+  operations through a Linux PTY, runtime-generated test-only passphrases never
+  printed/recorded, deterministic test secret reported as length/SHA-256 only,
+  hidden-input leak checks, sanitized JSON result). Records:
+  - `docs/drills/2026-12-24-two-member-recovery.md` — PASS (scripted SOP
+    walkthrough): 1 rehearsal (selftest 3/3), timed unlock 0.557 s ≤900 s,
+    2/2 first-attempt successes, 0 retries, 0 facilitator interventions, exact
+    64-byte secret SHA-256 `cb686226...`; scripted implementation-session roles,
+    **not** real human non-technical participants; human usability drill remains
+    open distribution gate.
+  - `docs/drills/2026-12-24-backup-restore.md` — PASS (scripted restore):
+    2/2 separated backups restored with matching hashes/`0600`, corrupted decoy
+    rejected (selftest exit 1, empty stdout, pairs 1-2 fail/1-3 fail/2-3 pass),
+    restored selftest 3/3, controlled unlock exact 64-byte secret SHA-256
+    `4a1921cc...`, archival bundle/vector readability PASS (reference selftest
+    + `verify-archival-bundle.sh --strict`), elapsed 6.803 s ≤1800 s RTO; no
+    passphrase/secret content recorded.
+  - Final rerun after final bundle rebuild also passed (`two_member_recovery`
+    0.66 s, `backup_restore` 7.513 s including final bundle strict verification;
+    same secret hashes, 0 retries, all checks true).
+- **Owner sign-off and format freeze:** delegated project-owner decision
+  records (implementation session 2026-12-24, no fabricated human signature)
+  in `docs/release-gate/2026-12-24-owner-signoff.md` (Q-001/ASM-05 limits,
+  ASM-01 no-TS-vault assumption, freeze conditions) and
+  `docs/release-gate/2026-12-24-format-freeze.md` (FF-01..FF-07 pass; v1 format
+  freeze **APPROVED**; explicitly distinct from public distribution).
+- **FMEA/QAS + registers/docs:** updated `docs/fmea-verification-matrix.md`
+  (FM-02/05/17/20/24/26/37, full QAS-SEC/FUNC/FAULT/INTER/PERF/COMPAT/CHANGE/
+  GROWTH matrix, non-accepted control audit, accepted residual index),
+  `docs/operations.md` (evidence status, drill rows, §4/§8/§12/§14),
+  `docs/architecture/family-recovery-vault/registers/uncertainty.md`
+  (Q-001/Q-004/ASM-01/ASM-05 retired; Q-003/ASM-02/RSK-02 etc open),
+  `evidence.jsonl` (EVD-39..EVD-45), AD-001..AD-009 verification statuses,
+  `docs/release.md`, `docs/release-provenance.md`, `docs/licensing.md`,
+  `docs/cross-platform.md`, `docs/tco-retention.md`, and
+  `docs/release-gate/2026-12-24.md`.
+- **Final gate determination:** format freeze APPROVED; acceptance #1–#6 PASS
+  with documented residuals/limitations; **release/public distribution GATED —
+  NOT APPROVED** pending Q-003 public redistribution owner/legal sign-off,
+  non-Linux runtime/CI/manual + six cross-OS pairs + CI run, real human
+  non-technical usability drill, ASM-02 physical oldest device, actual OS
+  OOM-kill drill, and scheduled operational cadences (see release-gate §5).
+
+## Release / bundle outputs (ticket #8 rebuild)
+
+- `scripts/build-release.sh --reproduce --write-manifest`:
+  - linux/amd64: `df7fe4d2600e1ed033076c04df5cb4594a99c1332992cafeefcda926256ca56f`
+    (3,734,862 bytes)
+  - darwin/arm64: `a1ac96d1b88f5d994ffa18ffd91cfb079a8d99b8d136c5ba528ff1c38f3bdf35`
+    (3,500,130 bytes)
+  - windows/amd64: `b9eb46e6ebe7d827c6b3f54ca723a9d095d5e1c38e57cfc29d21a737492a40e1`
+    (4,067,344 bytes)
+  - `release/SHA256SUMS`: `release/build-info.json` =
+    `8e954db396423526d3e1213aa26551826f215c7e0dd95e85744a4501cb486621`;
+    `release/SBOM.json` unchanged
+    `db84f28bbcc0f0bf2f7ec25506fbc211903b294477344dc11492ed556467a191`.
+- Rebuilt archival exit bundle:
+  `release/familyvault-v1-archival-exit-bundle.tar.gz` size `3,512,952` bytes,
+  SHA-256 `166612d1bf097296c5892ff0f9fbe7110e6961dec2d6d2c35885d973dfca7ad3`
+  (matches adjacent `.sha256`); strict verify `ARCHIVAL_BUNDLE_VERIFY_OK`
+  (60 required members, internal checksums all OK, no excluded paths,
+  manifests OK, Python reference selftest OK, frozen small + 1 MiB 3/3 exact,
+  rebuilt linux/amd64 hash match). Ticket #7 binary/archive hashes above are
+  historical and superseded by this rebuild (production code changed for
+  defensive hook-buffer zeroization and Unlock precedence).
+
+## Exact verification commands and results (Linux host, ticket #8 final)
+
+```sh
+export PATH=/usr/local/go/bin:$PATH
+export CGO_ENABLED=0
+
+go mod verify
+# all modules verified
+
+go vet ./...
+# clean (no output)
+
+CGO_ENABLED=0 go test ./... -count=1 -timeout 480s
+# ok familyvault/cmd/familyvault 45.696s
+# ?  familyvault/cmd/familyvault-bench [no test files]
+# ?  familyvault/cmd/familyvault-interop [no test files]
+# ok familyvault/internal/interop 8.039s
+# ok familyvault/internal/releasecheck 0.175s
+# ok familyvault/internal/storage 0.774s
+# ok familyvault/internal/termui 0.008s
+# ok familyvault/vault 17.543s
+
+govulncheck -version && govulncheck ./...
+# Scanner: govulncheck@v1.11.0; DB updated 2026-12-16 21:59:06 +0000 UTC
+# No vulnerabilities found. (exit 0)
+
+scripts/build-release.sh --reproduce --write-manifest
+# reproducible three target hashes above; release/SHA256SUMS verified;
+# RELEASE_BUILD_OK
+
+scripts/build-archival-bundle.sh
+# required members present: 60; ARCHIVAL_BUNDLE_VERIFY_OK;
+# ARCHIVAL_BUNDLE_OK 166612d1bf097296c5892ff0f9fbe7110e6961dec2d6d2c35885d973dfca7ad3
+
+scripts/verify-archival-bundle.sh --strict
+# ARCHIVAL_BUNDLE_VERIFY_OK (exit 0)
+
+go test ./internal/releasecheck -count=1
+# ok familyvault/internal/releasecheck
+
+PATH="/usr/local/go/bin:/tmp/opencode/gobin:$PATH" scripts/verify-supply-chain.sh
+# go mod verify OK; tidy no diff; releasecheck ok; vet clean; no net/* deps;
+# SKIP Go archive hash check (GO_ARCHIVE_DIR unset);
+# govulncheck@v1.11.0 No vulnerabilities found.; SUPPLY_CHAIN_OK
+
+scripts/run-drills.sh
+# two_member_recovery.pass=true; backup_restore.pass=true; sanitized JSON only;
+# no passphrase/secret content in output; ephemeral temp workspace cleaned
+
+scripts/check-platforms.sh --no-tests
+# linux/amd64, darwin/arm64, windows/amd64 CLI/interop/bench builds + 6 test
+# packages compiled per target with CGO_ENABLED=0; CHECK_PLATFORMS_OK
+
+scripts/interop.sh
+# internal/interop + CLI PTY + Python reference directions exact; INTEROP_OK
+```
+
+## Not run / open gates (honest status)
+
+- No real human non-technical two-member usability drill (scripted SOP
+  walkthrough only), no synthetic partial-set/fork operational drill, no
+  actual OS OOM-kill drill, no physical oldest-device benchmark
+  (`ASM-02`/`RSK-02` open).
+- No macOS/Windows runtime PTY/console execution, no six ordered cross-OS
+  pairs, and no CI workflow run observed locally; CI changes
+  (`govulncheck@v1.11.0`, `actions/setup-python@v5`) are config/compile-checked
+  only until an actual run is reported.
+- No public distribution made and Q-003 public-redistribution sign-off not
+  recorded; public distribution remains **NOT approved** (private source-built
+  family use only). Format freeze is approved separately and does not waive
+  distribution gates.
+- No full independent reimplementation measured; TCO ranges remain planning
+  estimates; scheduled annual custody/handover/archival review, quarterly
+  non-revocation audit, monthly advisory cadence, and production rotation 3/3
+  record remain pending.
