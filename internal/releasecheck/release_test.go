@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -496,6 +497,10 @@ func TestSBOMConsistency(t *testing.T) {
 		}
 		depsCmd := exec.Command(goBin, "list", "-deps", "./...")
 		depsCmd.Dir = root
+		// The SBOM describes the Linux cross-compiled release; inspect the
+		// dependency graph for that target even when tests run on Windows or
+		// macOS (where platform-specific files such as x/sys/windows import net).
+		depsCmd.Env = append(os.Environ(), "GOOS=linux", "CGO_ENABLED=0")
 		out, err = depsCmd.Output()
 		if err != nil {
 			t.Fatalf("go list -deps: %v", err)
@@ -674,7 +679,9 @@ func TestScriptsAndNoReplace(t *testing.T) {
 			t.Errorf("stat %s: %v", rel, err)
 			continue
 		}
-		if info.Mode().Perm()&0111 == 0 {
+		// Windows has no POSIX execute bits; Git tracks the executable mode
+		// and the Unix CI jobs verify it.
+		if runtime.GOOS != "windows" && info.Mode().Perm()&0111 == 0 {
 			t.Errorf("%s is not executable (mode %o)", rel, info.Mode().Perm())
 		}
 		content := readFile(t, filepath.Join(root, filepath.FromSlash(rel)))

@@ -1,0 +1,8 @@
+# Keep repository text files byte-stable across platforms. Several release
+# tests hash committed files and compare them with LF-based manifests/SBOMs.
+* text=auto eol=lf
+
+# Binary artifacts must never be converted.
+*.tar.gz binary
+*.gz binary
+*.exe binary

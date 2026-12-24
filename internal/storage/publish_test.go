@@ -200,8 +200,13 @@ func TestPublishShortWriteAndDiskFull(t *testing.T) {
 
 func TestPublishSyncAndCloseFailures(t *testing.T) {
 	for name, hooks := range map[string]*publishHooks{
-		"sync":  {sync: func(*os.File) error { return errors.New("sync failed") }},
-		"close": {close: func(*os.File) error { return errors.New("close failed") }},
+		"sync": {sync: func(*os.File) error { return errors.New("sync failed") }},
+		"close": {close: func(f *os.File) error {
+			// Release the real handle before reporting the injected error;
+			// unlike Unix, Windows cannot unlink an open file.
+			_ = f.Close()
+			return errors.New("close failed")
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
