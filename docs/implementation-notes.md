@@ -1527,3 +1527,68 @@ python3 <relative-link extraction from README.md>
   runtime/CI/manual evidence, human non-technical drill, ASM-02 physical
   oldest device, OS OOM-kill drill, scheduled cadences) remain open as recorded
   in `docs/release-gate/2026-12-24.md`; README states these honestly.
+
+## Issue #11: Tag-triggered release workflow refactor
+
+Implemented local refactor (no hosted release run triggered from this change):
+
+- `.github/workflows/release.yml` now triggers only on pushed tags matching
+  `release-v*` (no `workflow_dispatch`, branch push, or pull request trigger;
+  concurrency keyed by `github.ref_name`). `preflight` validates the pushed
+  tag ref, `release-v*` prefix, `git check-ref-format`, annotated tag type via
+  `git cat-file -t`, normalized SemVer via `scripts/validate-semver.sh`
+  (`release-` stripped to `vX.Y.Z`), tag commit equality with `HEAD` and
+  `GITHUB_SHA`, and reachability from fetched `origin/main` via
+  `git merge-base --is-ancestor`. Outputs existing `tag` and normalized
+  `version`. `verify` and `build` gates/ordering are preserved; `build` uses
+  the normalized version for release notes. Final `release` job re-checks the
+  tag/commit/main ancestry and `SHA256SUMS`, rejects an existing GitHub Release
+  (fail closed), does **not** create or push tags (no Git committer identity
+  needed), and publishes the existing tag with
+  `gh release create "$TAG" ... --verify-tag` (`--prerelease` based on
+  normalized SemVer).
+- `scripts/generate-release-notes.sh` accepts `release-vX.Y.Z` or `vX.Y.Z`,
+  displays normalized `vX.Y.Z`, discovers previous `release-v*` (and legacy
+  `v*`) SemVer tags excluding the target tag, displays normalized previous
+  version while using the actual previous tag in the commit range, and keeps
+  deterministic output/fail-closed validation.
+- `internal/releasecheck/automation_test.go` updated to assert tag-push-only
+  trigger, annotated-tag/main-ancestry guards, normalized version flow, no CI
+  tag creation/push, job ordering/permission split, pinned actions, and
+  `release-v*` release-notes discovery/self-tag exclusion/determinism/failure
+  cases.
+- `docs/release.md` §5, `README.md`, and this section updated for the manual
+  annotated tag-push flow (`git tag -a release-v1.0.0 -m ...` /
+  `git push origin release-v1.0.0`), `release-v*` tag ruleset recommendation,
+  retry/fail-closed behavior, and normalized version semantics.
+
+Verification (Linux host, Go 1.27.5, `CGO_ENABLED=0`):
+
+```sh
+gofmt -w internal/releasecheck/automation_test.go
+bash -n scripts/*.sh
+# clean
+
+go vet ./...
+# clean (no output)
+
+CGO_ENABLED=0 go test ./... -count=1 -timeout 480s
+# ok familyvault/cmd/familyvault 42.613s
+# ?  familyvault/cmd/familyvault-bench [no test files]
+# ?  familyvault/cmd/familyvault-interop [no test files]
+# ok familyvault/internal/interop 6.925s
+# ok familyvault/internal/releasecheck 0.514s
+# ok familyvault/internal/storage 0.743s
+# ok familyvault/internal/termui 0.009s
+# ok familyvault/vault 15.581s
+
+scripts/validate-semver.sh v0.0.1-rc1
+# v0.0.1-rc1
+scripts/validate-semver.sh --is-prerelease v0.0.1-rc1
+# exit 0
+```
+
+Hosted execution remains unverified until a maintainer pushes an annotated
+`release-v*` tag; public distribution remains gated under Q-003. The frozen
+archival exit bundle and `release/SHA256SUMS` were not rebuilt (no release
+manifested files changed).

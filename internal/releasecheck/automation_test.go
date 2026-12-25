@@ -9,28 +9,36 @@ import (
 	"testing"
 )
 
-func TestReleaseWorkflowManualTestGateAndPublish(t *testing.T) {
+func TestReleaseWorkflowTagTriggerGateAndPublish(t *testing.T) {
 	root := repoRoot(t)
 	wf := readFile(t, filepath.Join(root, ".github", "workflows", "release.yml"))
 	requireContains(t, ".github/workflows/release.yml", wf,
 		"name: Release",
-		"workflow_dispatch:",
-		"inputs:",
-		"type: string",
+		"push:",
+		"tags:",
+		"- 'release-v*'",
 		"permissions:",
 		"contents: read",
 		"contents: write",
+		"concurrency:",
+		"group: release-${{ github.ref_name }}",
 		"actions/checkout@v7",
 		"actions/setup-go@v7",
 		"go-version: '1.27.5'",
 		"actions/setup-python@v7",
 		"actions/upload-artifact@v7",
 		"actions/download-artifact@v8",
-		"refs/heads/main",
+		"GITHUB_REF_TYPE",
+		"refs/tags/",
+		"release-v*",
 		"scripts/validate-semver.sh",
 		"git check-ref-format",
-		"git ls-remote --tags",
+		"git cat-file -t",
+		"^{commit}",
 		"git rev-parse",
+		"git fetch --no-tags origin main",
+		"origin/main",
+		"git merge-base --is-ancestor",
 		"go mod verify",
 		"go vet ./...",
 		"CGO_ENABLED=0 go test ./... -count=1 -timeout 480s",
@@ -40,6 +48,7 @@ func TestReleaseWorkflowManualTestGateAndPublish(t *testing.T) {
 		"scripts/verify-supply-chain.sh",
 		"scripts/build-release.sh --reproduce",
 		"scripts/generate-release-notes.sh",
+		`--tag "$VERSION"`,
 		"--verification-summary",
 		"familyvault-linux-amd64",
 		"familyvault-darwin-arm64",
@@ -52,8 +61,6 @@ func TestReleaseWorkflowManualTestGateAndPublish(t *testing.T) {
 		"SHA256SUMS",
 		".sha256",
 		"RELEASE_NOTES.md",
-		"git tag -a",
-		`git push origin "refs/tags/$TAG"`,
 		"gh release view",
 		`release create "$TAG"`,
 		"--notes-file release-assets/RELEASE_NOTES.md",
@@ -61,8 +68,14 @@ func TestReleaseWorkflowManualTestGateAndPublish(t *testing.T) {
 		"--prerelease",
 		`gh "${ARGS[@]}" release-assets/*`,
 	)
-	if strings.Contains(wf, "\n  push:") || strings.Contains(wf, "\n  pull_request:") {
-		t.Error("release workflow must be manual-only (workflow_dispatch), not push/pull_request triggered")
+	if strings.Contains(wf, "workflow_dispatch") {
+		t.Error("release workflow must be tag-push triggered only (workflow_dispatch removed)")
+	}
+	if strings.Contains(wf, "\n  branches:") || strings.Contains(wf, "\n  pull_request:") {
+		t.Error("release workflow must trigger on pushed release-v* tags, not branches/pull_request")
+	}
+	if strings.Contains(wf, "git tag") || strings.Contains(wf, "git push") {
+		t.Error("release workflow must not create or push tags (tags are pushed manually)")
 	}
 
 	// Job ordering/dependency guard: tests must pass before any artifact build,
@@ -82,11 +95,17 @@ func TestReleaseWorkflowManualTestGateAndPublish(t *testing.T) {
 	}
 	buildBlock := wf[buildIdx:releaseIdx]
 	if !strings.Contains(buildBlock, "needs: [preflight, verify]") {
-		t.Error("build job must directly need preflight and verify (preflight output tag is used to generate release notes)")
+		t.Error("build job must directly need preflight and verify (preflight output version is used to generate release notes)")
+	}
+	if !strings.Contains(buildBlock, "needs.preflight.outputs.version") {
+		t.Error("build job must use the normalized release version from preflight")
 	}
 	releaseBlock := wf[releaseIdx:]
 	if !strings.Contains(releaseBlock, "needs: [preflight, verify, build]") {
 		t.Error("release job must depend on preflight, verify, and build")
+	}
+	if !strings.Contains(releaseBlock, "needs.preflight.outputs.tag") || !strings.Contains(releaseBlock, "needs.preflight.outputs.version") {
+		t.Error("release job must use the tag and normalized version from preflight")
 	}
 	if strings.Contains(buildBlock, "contents: write") {
 		t.Error("build job must not have contents: write")
@@ -244,22 +263,24 @@ func TestGenerateReleaseNotesScript(t *testing.T) {
 	writeTempFile(t, filepath.Join(dir, "file.txt"), "one\n")
 	runGitTest(t, dir, "add", "file.txt")
 	runGitTest(t, dir, "commit", "-q", "-m", "Initial commit")
-	runGitTest(t, dir, "tag", "v1.0.0")
+	runGitTest(t, dir, "tag", "release-v1.0.0")
 	writeTempFile(t, filepath.Join(dir, "file.txt"), "two\n")
 	runGitTest(t, dir, "add", "file.txt")
 	runGitTest(t, dir, "commit", "-q", "-m", "Add feature two")
 	headSHA := strings.TrimSpace(runGitTest(t, dir, "rev-parse", "HEAD"))
 	headShort := strings.TrimSpace(runGitTest(t, dir, "rev-parse", "--short", "HEAD"))
+	// The triggering release tag already exists when release notes are generated.
+	runGitTest(t, dir, "tag", "release-v1.1.0")
 
 	notesPath := filepath.Join(dir, "out", "RELEASE_NOTES.md")
 	out, code := runBashScript(t, root, script,
 		"--root", dir,
-		"--tag", "v1.1.0",
+		"--tag", "release-v1.1.0",
 		"--output", notesPath,
 		"--verification-summary", "all checks passed",
 	)
 	if code != 0 {
-		t.Fatalf("generate-release-notes.sh v1.1.0 exited %d: %s", code, out)
+		t.Fatalf("generate-release-notes.sh release-v1.1.0 exited %d: %s", code, out)
 	}
 	notes := readFile(t, notesPath)
 	requireContains(t, "release notes v1.1.0", notes,
@@ -267,7 +288,7 @@ func TestGenerateReleaseNotesScript(t *testing.T) {
 		"- Version: `v1.1.0`",
 		"- Target commit: `"+headSHA+"` (`"+headShort+"`)",
 		"- Previous version: v1.0.0",
-		"- Commit range: `v1.0.0..HEAD` (1 commits)",
+		"- Commit range: `release-v1.0.0..HEAD` (1 commits)",
 		"Add feature two (Test Author)",
 		"## Changes",
 		"## Verification",
@@ -276,12 +297,12 @@ func TestGenerateReleaseNotesScript(t *testing.T) {
 		"Go 1.27.5, CGO_ENABLED=0, -trimpath -buildvcs=false",
 	)
 	if strings.Contains(notes, "Initial commit") {
-		t.Error("release notes for v1.1.0 must exclude commits reachable from previous tag v1.0.0")
+		t.Error("release notes for v1.1.0 must exclude commits reachable from previous tag release-v1.0.0")
 	}
 	notes2 := filepath.Join(dir, "out", "RELEASE_NOTES_2.md")
 	if out, code := runBashScript(t, root, script,
 		"--root", dir,
-		"--tag", "v1.1.0",
+		"--tag", "release-v1.1.0",
 		"--output", notes2,
 		"--verification-summary", "all checks passed",
 	); code != 0 {
@@ -296,7 +317,7 @@ func TestGenerateReleaseNotesScript(t *testing.T) {
 	if out, code := runBashScript(t, root, script,
 		"--root", dir,
 		"--tag", "v1.2.0",
-		"--previous-tag", "v1.0.0",
+		"--previous-tag", "release-v1.0.0",
 		"--output", explicitPath,
 		"--verification-summary", "explicit range",
 	); code != 0 {
@@ -305,7 +326,7 @@ func TestGenerateReleaseNotesScript(t *testing.T) {
 	explicit := readFile(t, explicitPath)
 	requireContains(t, "explicit release notes", explicit,
 		"- Previous version: v1.0.0",
-		"- Commit range: `v1.0.0..HEAD` (1 commits)",
+		"- Commit range: `release-v1.0.0..HEAD` (1 commits)",
 		"Add feature two (Test Author)",
 	)
 
@@ -320,8 +341,15 @@ func TestGenerateReleaseNotesScript(t *testing.T) {
 	}
 	if _, code := runBashScript(t, root, script,
 		"--root", dir,
+		"--tag", "release-1.1.0",
+		"--output", badPath,
+	); code == 0 {
+		t.Error("generate-release-notes.sh accepted release tag without v-prefixed semver")
+	}
+	if _, code := runBashScript(t, root, script,
+		"--root", dir,
 		"--tag", "v1.1.0",
-		"--previous-tag", "v9.9.9",
+		"--previous-tag", "release-v9.9.9",
 		"--output", badPath,
 	); code == 0 {
 		t.Error("generate-release-notes.sh accepted nonexistent previous tag")
@@ -339,7 +367,7 @@ func TestGenerateReleaseNotesScript(t *testing.T) {
 	firstNotesPath := filepath.Join(firstDir, "FIRST_RELEASE.md")
 	if out, code := runBashScript(t, root, script,
 		"--root", firstDir,
-		"--tag", "v1.0.0",
+		"--tag", "release-v1.0.0",
 		"--output", firstNotesPath,
 		"--verification-summary", "first release checks passed",
 	); code != 0 {

@@ -1,61 +1,69 @@
 name: Release
 
 on:
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: 'SemVer tag to create on main and release, e.g. v1.2.3 (supports -prerelease and +build)'
-        required: true
-        type: string
+  push:
+    tags:
+      - 'release-v*'
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ inputs.tag }}
+  group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   preflight:
-    name: Validate manual dispatch on main and semver tag
+    name: Validate pushed release tag on main
     runs-on: ubuntu-latest
     permissions:
       contents: read
     outputs:
       tag: ${{ steps.validate.outputs.tag }}
+      version: ${{ steps.validate.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Validate main ref, semver input, and unused tag
+      - name: Validate annotated semver tag, ref commit, and main ancestry
         id: validate
         env:
-          TAG_INPUT: ${{ inputs.tag }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          if [[ "${GITHUB_REF_TYPE:-}" != "branch" || "${GITHUB_REF_NAME:-}" != "main" || "${GITHUB_REF:-}" != "refs/heads/main" ]]; then
-            echo "error: release workflow must be manually dispatched on refs/heads/main (got ref=${GITHUB_REF:-unset} type=${GITHUB_REF_TYPE:-unset} name=${GITHUB_REF_NAME:-unset})" >&2
+          if [[ "${GITHUB_REF_TYPE:-}" != "tag" || "${GITHUB_REF:-}" != "refs/tags/${TAG}" ]]; then
+            echo "error: release workflow must run for a pushed tag (got ref=${GITHUB_REF:-unset} type=${GITHUB_REF_TYPE:-unset} name=${GITHUB_REF_NAME:-unset})" >&2
             exit 1
           fi
-          TAG="$(scripts/validate-semver.sh "$TAG_INPUT")"
+          if [[ "$TAG" != release-v* ]]; then
+            echo "error: release tag must start with release-v: $TAG" >&2
+            exit 1
+          fi
           if ! git check-ref-format "refs/tags/$TAG"; then
             echo "error: tag is not a valid git ref: $TAG" >&2
             exit 1
           fi
-          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-            echo "error: tag already exists locally: $TAG (releases never overwrite tags)" >&2
+          VERSION="${TAG#release-}"
+          VERSION="$(scripts/validate-semver.sh "$VERSION")"
+          if [[ "$(git cat-file -t "refs/tags/$TAG")" != "tag" ]]; then
+            echo "error: release tag must be annotated: $TAG" >&2
             exit 1
           fi
-          if ! REMOTE_TAG_LINE="$(git ls-remote --tags origin "refs/tags/$TAG")"; then
-            echo "error: failed to query remote tags" >&2
+          TAG_COMMIT="$(git rev-parse --verify "refs/tags/$TAG^{commit}")"
+          HEAD_SHA="$(git rev-parse --verify HEAD)"
+          if [[ "$TAG_COMMIT" != "$HEAD_SHA" || "$TAG_COMMIT" != "${GITHUB_SHA:-}" ]]; then
+            echo "error: release tag commit $TAG_COMMIT does not match workflow commit ${GITHUB_SHA:-unset} (HEAD $HEAD_SHA)" >&2
             exit 1
           fi
-          if [[ -n "$REMOTE_TAG_LINE" ]]; then
-            echo "error: tag already exists on origin: $TAG (releases never overwrite tags)" >&2
+          git fetch --no-tags origin main
+          MAIN_SHA="$(git rev-parse --verify origin/main)"
+          if ! git merge-base --is-ancestor "$TAG_COMMIT" "$MAIN_SHA"; then
+            echo "error: release tag commit $TAG_COMMIT is not reachable from origin/main ($MAIN_SHA)" >&2
             exit 1
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "Validated release tag $TAG for main at $(git rev-parse HEAD)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Validated annotated release tag $TAG ($VERSION) at main-reachable commit $TAG_COMMIT"
 
   verify:
     name: Pre-release verification gate (tests and supply chain)
@@ -111,7 +119,7 @@ jobs:
         run: scripts/build-release.sh --reproduce
       - name: Generate release notes and stage release assets
         env:
-          TAG: ${{ needs.preflight.outputs.tag }}
+          VERSION: ${{ needs.preflight.outputs.version }}
           VERIFICATION_SUMMARY: |
             Pre-release verification gate passed in GitHub Actions run ${{ github.run_id }} for commit ${{ github.sha }}:
             - `go mod verify`
@@ -132,7 +140,7 @@ jobs:
           cp release/module-graph.txt release-assets/module-graph.txt
           cp release/build-info.json release-assets/build-info.json
           scripts/generate-release-notes.sh \
-            --tag "$TAG" \
+            --tag "$VERSION" \
             --output release-assets/RELEASE_NOTES.md \
             --verification-summary "$VERIFICATION_SUMMARY"
           (
@@ -171,7 +179,7 @@ jobs:
           retention-days: 7
 
   release:
-    name: Tag main and publish GitHub Release
+    name: Publish GitHub Release for pushed tag
     needs: [preflight, verify, build]
     runs-on: ubuntu-latest
     permissions:
@@ -180,6 +188,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.preflight.outputs.tag }}
+      VERSION: ${{ needs.preflight.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -188,35 +197,28 @@ jobs:
         with:
           name: release-assets
           path: release-assets
-      - name: Verify main commit, tag absence, and staged assets
+      - name: Verify pushed tag, main ancestry, and staged assets
         run: |
           set -euo pipefail
-          if [[ "${GITHUB_REF_TYPE:-}" != "branch" || "${GITHUB_REF_NAME:-}" != "main" || "${GITHUB_REF:-}" != "refs/heads/main" ]]; then
-            echo "error: release job must run for refs/heads/main (got ref=${GITHUB_REF:-unset} type=${GITHUB_REF_TYPE:-unset} name=${GITHUB_REF_NAME:-unset})" >&2
+          if [[ "${GITHUB_REF_TYPE:-}" != "tag" || "${GITHUB_REF:-}" != "refs/tags/${TAG}" ]]; then
+            echo "error: release job must run for pushed tag refs/tags/$TAG (got ref=${GITHUB_REF:-unset} type=${GITHUB_REF_TYPE:-unset} name=${GITHUB_REF_NAME:-unset})" >&2
             exit 1
           fi
-          scripts/validate-semver.sh "$TAG" >/dev/null
-          HEAD_SHA="$(git rev-parse HEAD)"
-          if [[ "$HEAD_SHA" != "${GITHUB_SHA:-}" ]]; then
-            echo "error: checked-out HEAD $HEAD_SHA does not match workflow commit ${GITHUB_SHA:-unset}" >&2
+          scripts/validate-semver.sh "$VERSION" >/dev/null
+          if [[ "$(git cat-file -t "refs/tags/$TAG")" != "tag" ]]; then
+            echo "error: release tag must be annotated: $TAG" >&2
+            exit 1
+          fi
+          TAG_COMMIT="$(git rev-parse --verify "refs/tags/$TAG^{commit}")"
+          HEAD_SHA="$(git rev-parse --verify HEAD)"
+          if [[ "$TAG_COMMIT" != "$HEAD_SHA" || "$TAG_COMMIT" != "${GITHUB_SHA:-}" ]]; then
+            echo "error: release tag commit $TAG_COMMIT does not match workflow commit ${GITHUB_SHA:-unset} (HEAD $HEAD_SHA)" >&2
             exit 1
           fi
           git fetch --no-tags origin main
-          MAIN_SHA="$(git rev-parse origin/main)"
-          if ! git merge-base --is-ancestor "$HEAD_SHA" "$MAIN_SHA"; then
-            echo "error: checked-out commit $HEAD_SHA is not on origin/main ($MAIN_SHA)" >&2
-            exit 1
-          fi
-          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-            echo "error: tag already exists locally: $TAG" >&2
-            exit 1
-          fi
-          if ! REMOTE_TAG_LINE="$(git ls-remote --tags origin "refs/tags/$TAG")"; then
-            echo "error: failed to query remote tags" >&2
-            exit 1
-          fi
-          if [[ -n "$REMOTE_TAG_LINE" ]]; then
-            echo "error: tag already exists on origin: $TAG" >&2
+          MAIN_SHA="$(git rev-parse --verify origin/main)"
+          if ! git merge-base --is-ancestor "$TAG_COMMIT" "$MAIN_SHA"; then
+            echo "error: release tag commit $TAG_COMMIT is not reachable from origin/main ($MAIN_SHA)" >&2
             exit 1
           fi
           if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
@@ -228,25 +230,20 @@ jobs:
             exit 1
           fi
           (cd release-assets && sha256sum -c SHA256SUMS)
-          echo "HEAD_SHA=$HEAD_SHA" >> "$GITHUB_ENV"
-          echo "Verified release $TAG targets main commit $HEAD_SHA"
-      - name: Create and push annotated tag at checked-out main commit
-        run: |
-          set -euo pipefail
-          git tag -a "$TAG" -m "familyvault $TAG" "$HEAD_SHA"
-          git push origin "refs/tags/$TAG"
+          echo "TAG_COMMIT=$TAG_COMMIT" >> "$GITHUB_ENV"
+          echo "Verified release $TAG ($VERSION) targets main-reachable commit $TAG_COMMIT"
       - name: Publish GitHub Release with binaries, checksums, and release notes
         run: |
           set -euo pipefail
           ARGS=(
             release create "$TAG"
             --repo "$GH_REPO"
-            --title "familyvault $TAG"
+            --title "familyvault $VERSION"
             --notes-file release-assets/RELEASE_NOTES.md
             --verify-tag
           )
           set +e
-          scripts/validate-semver.sh --is-prerelease "$TAG"
+          scripts/validate-semver.sh --is-prerelease "$VERSION"
           status=$?
           set -e
           case "$status" in

@@ -833,7 +833,7 @@ familyvault help selftest
   automation scripts.
 - `release/` — SBOM, module graph, build info, checksums, and the frozen
   archival exit bundle + `.sha256`.
-- `.github/workflows/` — CI and manual-only release workflow definitions.
+- `.github/workflows/` — CI and tag-triggered release workflow definitions.
 - `LICENSE`, `THIRD_PARTY_NOTICES.md`, `GLOSSARY.md`, `go.mod`, `go.sum`.
 
 ### Build and test commands
@@ -892,12 +892,12 @@ go test ./vault -run '^$' -fuzz=FuzzNormalizePassphrase -fuzztime=3s
 go test ./vault -run '^$' -fuzz=FuzzShamirCombineAndRoundTrip -fuzztime=3s
 ```
 
-Release automation helpers (manual-only GitHub Actions workflow; no hosted run
-or public distribution is claimed):
+Release automation helpers (GitHub Actions workflow triggered by pushed
+annotated `release-v*` tags; no hosted run or public distribution is claimed):
 
 ```sh
 scripts/validate-semver.sh v1.2.3
-scripts/generate-release-notes.sh --tag v1.2.3 \
+scripts/generate-release-notes.sh --tag release-v1.2.3 \
   --output /tmp/familyvault-notes.md --verification-summary "local check only"
 ```
 

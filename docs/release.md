@@ -14,8 +14,9 @@ release/public distribution remains **GATED** on the open blockers in
 runtime/cross-OS/CI, real human non-technical drill, ASM-02 physical oldest
 device, actual OS OOM-kill drill, scheduled cadences). macOS/Windows binaries
 are cross-compiled here; their runtime tests remain CI/manual-gated
-(`docs/cross-platform.md`). Ticket #9 adds the manual GitHub Actions release
-workflow (`.github/workflows/release.yml`); it is configured and locally
+(`docs/cross-platform.md`). Ticket #9 added the GitHub Actions release
+workflow (`.github/workflows/release.yml`); issue #11 refactored it to run only
+on manually pushed annotated `release-v*` tags. It is configured and locally
 tested only—no hosted workflow run, tag, or GitHub Release has been triggered
 from this implementation.
 
@@ -169,68 +170,89 @@ never faked. Keep custodian copies of the bundle archive and its `.sha256`
 separate from live member artifacts; see `docs/operations.md` and
 `docs/tco-retention.md`.
 
-## 5. Manual GitHub Actions release workflow (ticket #9)
+## 5. Tag-triggered GitHub Actions release workflow
 
-Workflow file: `.github/workflows/release.yml`. It is **manual-only**
-(`workflow_dispatch`; no `push` or `pull_request` trigger) so a maintainer
-explicitly chooses when to tag `main` and publish a release.
+Workflow file: `.github/workflows/release.yml`. It runs only when an
+annotated tag named `release-vMAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]` is
+pushed to the repository (for example `release-v1.0.0`). The maintainer creates
+and pushes the tag; CI never creates or pushes tags. There is no
+`workflow_dispatch`, branch-push, or pull-request trigger. A tag push is not a
+push-to-`main` event, so the workflow explicitly verifies that the tagged
+commit is reachable from `origin/main`.
 
-### Invoking the workflow
+### Invoking the workflow by pushing a tag
 
 Prerequisites: GitHub Actions is enabled for the repository, the `main` branch
 exists, and the workflow's `GITHUB_TOKEN` is permitted to write repository
 contents (the top-level workflow permission is `contents: read`; only the final
 `release` job requests `contents: write`). No extra repository secret or PAT
 is required when the repository's Actions token policy allows write access; if
-an organization/repository policy restricts `GITHUB_TOKEN` to read-only,
-an administrator must allow workflow write permissions (or authorize the
-release with an approved token mechanism) before dispatching. The token needs
-`contents: write` to push the semver tag and create the GitHub Release.
+an organization/repository policy restricts `GITHUB_TOKEN` to read-only, an
+administrator must allow workflow write permissions (or authorize the release
+with an approved token mechanism) before pushing a release tag. The token needs
+`contents: write` only to create the GitHub Release; it no longer pushes tags.
 
-1. Open **Actions → Release → Run workflow**.
-2. Select branch **`main`** (any other ref is rejected in preflight).
-3. Enter the input `tag`, e.g. `v1.2.3` or `v0.1.0-rc.1`.
-4. Review the run. Only a successful run publishes the tag and GitHub Release.
+1. Ensure the intended release commit is on `main` and pushed to `origin`.
+2. Create an annotated tag and push it (tagging an older `main` commit is
+   allowed as long as it remains reachable from `origin/main`):
 
-Equivalent GitHub CLI invocation (documentation only; not run here):
+   ```sh
+   git tag -a release-v1.0.0 -m "familyvault release-v1.0.0"
+   git push origin release-v1.0.0
+   ```
 
-```sh
-gh workflow run release.yml --ref main -f tag=v1.2.3
-gh run watch
+3. Watch the **Actions → Release** run triggered by the tag push. The tag
+   already exists, so CI only verifies it, builds/checks the assets, and
+   publishes the GitHub Release.
+4. If a run fails before release publication, retry with **Re-run jobs** (or
+   re-run the failed job). Once a GitHub Release exists for the tag, publication
+   fails closed and never overwrites it.
+
+### Accepted release tag format
+
+Git tag format:
+
+```text
+release-vMAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]
 ```
 
-### Accepted semver tag format
-
-Strict SemVer 2.0.0 with a mandatory lowercase `v` prefix:
+The `release-` prefix identifies release tags; `MAJOR`, `MINOR`, `PATCH` are
+non-negative integers with no leading zeros. After stripping `release-`, the
+version must be strict SemVer 2.0.0 with a lowercase `v` prefix:
 
 ```text
 vMAJOR.MINOR.PATCH[-PRERELEASE][+BUILD]
 ```
 
-- `MAJOR`, `MINOR`, `PATCH` are non-negative integers with no leading zeros.
 - `PRERELEASE` is dot-separated identifiers `[0-9A-Za-z-]+`; numeric identifiers
   must not have leading zeros (for example `v1.2.3-rc.1` and `v1.2.3-0.3.7`
   are valid; `v1.2.3-01` is rejected).
 - `BUILD` is dot-separated identifiers `[0-9A-Za-z-]+`; build metadata is
-  accepted in tags but ignored for precedence. Tags with a prerelease suffix
-  are published as GitHub prereleases (`--prerelease`).
-- Validate locally with `scripts/validate-semver.sh <tag>` (prints the tag on
-  success, exit 1 invalid, exit 2 usage error);
-  `scripts/validate-semver.sh --is-prerelease <tag>` returns 0 for a valid
-  prerelease, 1 for a valid non-prerelease tag, and 2 for an invalid tag.
+  accepted in tags but ignored for precedence. Versions with a prerelease
+  suffix are published as GitHub prereleases (`--prerelease`).
+- Only annotated tags are accepted; lightweight tags are rejected by preflight.
+- Validate the normalized version locally with `scripts/validate-semver.sh <version>`
+  (prints the version on success, exit 1 invalid, exit 2 usage error);
+  `scripts/validate-semver.sh --is-prerelease <version>` returns 0 for a valid
+  prerelease, 1 for a valid non-prerelease version, and 2 for an invalid
+  version. Release notes display the normalized `vX.Y.Z` version.
 
-Preflight rejects a dispatch not on `refs/heads/main`, an invalid tag, and a
-tag that already exists locally or on `origin`. The final `release` job repeats
-the ref/tag checks and also rejects an existing GitHub Release; the workflow
-fails closed and never overwrites an existing tag or release.
+Preflight rejects a push whose ref is not `refs/tags/release-v*`, a tag that
+is not annotated, an invalid normalized SemVer version, a tag commit that
+differs from the workflow commit, or a tag commit not reachable from
+`origin/main`. Repository administrators should also protect `release-v*` tags
+with a tag ruleset; tag signature verification is not enforced by the workflow.
 
 ### Job order and pre-release prerequisite gate
 
 Jobs run in dependency order: `preflight → verify → build → release`.
 
-1. **`preflight`** validates `refs/heads/main`, SemVer input via
-   `scripts/validate-semver.sh` (and `git check-ref-format`), and absence of the
-   tag locally and on `origin`.
+1. **`preflight`** validates the pushed tag ref (`refs/tags/release-v*`),
+   `git check-ref-format`, annotated tag type via `git cat-file -t`, SemVer
+   after stripping `release-` via `scripts/validate-semver.sh`, equality of the
+   tag commit with `GITHUB_SHA`/`HEAD`, and reachability of the tag commit from
+   fetched `origin/main` via `git merge-base --is-ancestor`. It outputs the
+   existing tag and normalized version.
 2. **`verify`** runs before any artifact is generated and must pass:
    `go mod verify`, `go vet ./...`,
    `CGO_ENABLED=0 go test ./... -count=1 -timeout 480s`,
@@ -238,22 +260,23 @@ Jobs run in dependency order: `preflight → verify → build → release`.
    `scripts/verify-supply-chain.sh` with pinned `govulncheck@v1.11.0`
    (module tidy/diff, licence/notices/SBOM/releasecheck gate, network-import
    check, and vulnerability scan). Any failure stops the workflow before build.
-3. **`build`** needs `preflight` and `verify` (so the validated tag output is
-   available for release notes) and runs `scripts/build-release.sh --reproduce`
-   (pinned Go `1.27.5`, `CGO_ENABLED=0`, `-trimpath -buildvcs=false`, three
-   targets, committed `release/SHA256SUMS` verification, and byte-for-byte
-   reproduction). It then stages assets, generates the release notes, and
+3. **`build`** needs `preflight` and `verify` (so the validated normalized
+   version is available for release notes) and runs
+   `scripts/build-release.sh --reproduce` (pinned Go `1.27.5`,
+   `CGO_ENABLED=0`, `-trimpath -buildvcs=false`, three targets, committed
+   `release/SHA256SUMS` verification, and byte-for-byte reproduction). It then
+   stages assets, generates the release notes using the normalized version, and
    writes checksums. It has read-only token permissions and uploads the staged
    files as the `release-assets` workflow artifact.
 4. **`release`** needs `preflight`, `verify`, and `build`. It downloads the
-   verified artifact, re-checks `refs/heads/main`, confirms the checked-out
-   `HEAD` equals the workflow commit and is on `origin/main`, re-checks that no
-   local/remote tag or GitHub Release exists, verifies `SHA256SUMS`, creates
-   and pushes an annotated tag at that checked-out `main` commit, then runs
-   `gh release create "$TAG" ... --verify-tag --notes-file RELEASE_NOTES.md`
-   with the staged assets (adding `--prerelease` for prerelease tags). If
-   release creation fails after the tag was pushed, the tag remains and a
-   rerun fails closed; clean up only after review, never by force-overwriting.
+   verified artifact and re-checks the pushed tag ref, annotated tag type,
+   normalized SemVer version, tag commit against `HEAD`/`GITHUB_SHA` and
+   `origin/main` ancestry, and verifies `SHA256SUMS`. It rejects an existing
+   GitHub Release (fail closed, never overwrites). It does not create or push a
+   tag; it runs `gh release create "$TAG" ... --verify-tag --notes-file
+   RELEASE_NOTES.md` with the already-pushed tag and staged assets (adding
+   `--prerelease` based on the normalized version). If release creation fails,
+   the tag remains and a rerun is allowed as long as no GitHub Release exists.
 
 ### Release artifacts, checksums, and release notes
 
@@ -271,34 +294,37 @@ Published GitHub Release assets are staged from the verified build:
 - `<asset>.sha256` — per-artifact SHA-256 files for each asset above.
 
 Release notes are generated by `scripts/generate-release-notes.sh` directly
-from git history and include the version tag, full target commit, previous
-SemVer version, commit range and commit count, per-revision changes
-(`- <short-sha> <subject> (<author>)`), supported targets/toolchain, and the
-verification summary from the successful gate. The previous version is the
-nearest reachable valid SemVer `v*` tag (excluding the target tag); if none
-exists, the release is treated as the first tagged release and all commits
-reachable from `HEAD` are listed. `--previous-tag` can override the base for a
-reviewed backfill. Output embeds no wall-clock timestamp or remote API data and
-is deterministic for the same tag, history, and verification summary. Generated
-notes are also uploaded as `RELEASE_NOTES.md` in the release.
+from git history and include the normalized version (`vX.Y.Z`), full target
+commit, previous normalized SemVer version, commit range and commit count,
+per-revision changes (`- <short-sha> <subject> (<author>)`), supported
+targets/toolchain, and the verification summary from the successful gate. The
+previous version is discovered from the nearest reachable valid SemVer tag at
+either `release-v*` or legacy `v*` (excluding the target tag itself); the
+commit range uses that actual Git tag name. If none exists, the release is
+treated as the first tagged release and all commits reachable from `HEAD` are
+listed. `--previous-tag` can override the base for a reviewed backfill. Output
+embeds no wall-clock timestamp or remote API data and is deterministic for the
+same tag, history, and verification summary. Generated notes are also uploaded
+as `RELEASE_NOTES.md` in the release.
 
 Local, non-publishing checks for the automation logic:
 
 ```sh
 scripts/validate-semver.sh v1.2.3
-scripts/generate-release-notes.sh --tag v1.2.3 --output /tmp/familyvault-notes.md \
-  --verification-summary "local check only"
+scripts/generate-release-notes.sh --tag release-v1.2.3 \
+  --output /tmp/familyvault-notes.md --verification-summary "local check only"
 go test ./internal/releasecheck -count=1
 ```
 
 The release workflow and helper scripts are covered by
-`internal/releasecheck/automation_test.go` (manual-only trigger, test-before-
-build dependency, semver validation, deterministic notes, first-release and
-previous-tag ranges, and fail-closed cases). **Actual GitHub-hosted execution
-requires repository Actions plus a human maintainer dispatching the workflow;
-it has not been run as part of the local implementation, so no hosted run,
-tag, or published release is claimed.** Public distribution remains subject to
-the Q-003 gate in §1.3 and `docs/licensing.md`.
+`internal/releasecheck/automation_test.go` (tag-push trigger, annotated-tag and
+main-ancestry guards, absence of CI tag creation, test-before-build dependency,
+normalized semver validation, deterministic notes, `release-v*` previous-tag
+ranges, first-release and fail-closed cases). **Actual GitHub-hosted execution
+requires repository Actions plus a human maintainer pushing an annotated
+`release-v*` tag; it has not been run as part of the local implementation, so no
+hosted run, tag, or published release is claimed by the implementation.** Public
+distribution remains subject to the Q-003 gate in §1.3 and `docs/licensing.md`.
 
 ## 6. What this release does not claim
 
